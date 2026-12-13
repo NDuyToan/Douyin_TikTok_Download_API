@@ -1,6 +1,6 @@
 # Tiến độ nâng cấp Douyin v5.2.0
 
-Ngày 13/12/2026 · Nhánh `codex/douyin-research` · Migration `0017 → 0018`. Chưa triển khai VPS hoặc đẩy mã lên GitHub.
+Ngày 13/12/2026 · Nhánh `codex/douyin-research` · Migration `0017 → 0018`. Đã push nhánh nghiên cứu lên fork NDuyToan. Chưa triển khai VPS.
 
 ## Cách sử dụng
 
@@ -31,8 +31,9 @@ Ngày 13/12/2026 · Nhánh `codex/douyin-research` · Migration `0017 → 0018`.
 | Chrome headless | Build thật và API thử. Kiểm tra mở kênh bằng ID, bắt đầu, tạm dừng, hiển thị Resume, lọc, sắp xếp, chọn toàn bộ và CSV. Đã sửa lỗi refresh lặp |
 | Build script và hướng dẫn | Kiểm tra cú pháp Bash và YAML. Chưa chạy Docker |
 
-## Còn lại trước khi phát hành
+## GitHub Actions và GHCR
 
-- Máy Mac hiện không có Docker. Cần build và xác thực image linux/amd64, chạy integration đủ stack PostgreSQL 17/TimescaleDB và Redis, kiểm tra tải thật qua Go Downloader trên môi trường cách ly. Thử nghiệm PostgreSQL cục bộ dùng bảng snapshot thường và không thay thế bước này.
-- Chưa dùng cookie thật. Cần kiểm tra số bài của kênh đối chiếu, CDN thumbnail và tình huống cookie hết hạn. Ảnh bìa ưu tiên file đã lưu, link CDN cũ có thể hết hạn.
-- File docker/compose.storage.yml chỉ có trên VPS theo mô tả. Chưa kiểm tra nội dung hoặc mount thực tế. Theo DEPLOY_VPS.md để backup, thử restore và kiểm tra dung lượng trước triển khai. Chờ xác nhận của chủ VPS.
+- Workflow CI trên nhánh nghiên cứu chạy lint, unit, replay, frontend, integration và build image. Image đã build được chuyển qua artifact cho job GHCR sau khi các bước bắt buộc đạt. Không có bước SSH hay deploy.
+- Runner đầu tiên đã xác nhận migration 0017 → 0018 với TimescaleDB trên PostgreSQL 17, Redis, API, worker, Go Downloader và frontend đã đóng gói. Bản tiếp theo bổ sung diễn tập backup và khôi phục trên runner. Xem kết quả chính xác theo SHA tại [Actions](https://github.com/NDuyToan/Douyin_TikTok_Download_API/actions).
+- Script scripts/vps-release.py dùng đúng project dtk, chạy thủ công theo DEPLOY_VPS.md. Không có secrets VPS trong CI.
+- Chưa kiểm thử Douyin bằng tài khoản thật, tải CDN thật hoặc xác minh file storage và ACL trên VPS. Không triển khai khi chưa có xác nhận.

@@ -1,116 +1,64 @@
-# Triển khai và khôi phục trên Ubuntu 24.04 x86_64
+# Nâng cấp DTK 5.2.0 bằng image GHCR
 
-Chỉ thực hiện sau khi chủ VPS xác nhận. Bản này dùng chung một image cho migrate, API và worker. Giữ nguyên PostgreSQL/TimescaleDB, Redis, Go Downloader và tên project Compose đang chạy. Không bật Browser RPC hoặc Transcriber. Không chạy trình cài đặt lại, không tạo secret mới, không dùng `down -v`, không prune volume.
+Chỉ chạy sau khi chủ VPS đồng ý. GitHub Actions không SSH, không nhận thông tin đăng nhập VPS và không tự triển khai. Build nằm trên runner Linux AMD64. Chỉ thay API, worker và container migration chạy một lần. PostgreSQL 17/TimescaleDB, Redis và Go Downloader tiếp tục chạy. Không thay đổi proxy, ACL, thư mục media, giới hạn tài nguyên hay dự án khác.
 
-## 1. Đóng gói trên máy có Docker Buildx
+## 1. Chuẩn bị
 
-Dùng nhánh `codex/douyin-research` đã commit. Script chỉ lấy file từ HEAD. Máy Mac ARM cần builder hỗ trợ chạy Linux AMD64. Nên build ngoài VPS để tránh tràn RAM và đầy đĩa 38 GB.
+Chọn **SHA đầy đủ 40 ký tự** của run CI thành công trên nhánh `codex/douyin-research` tại [Actions](https://github.com/NDuyToan/Douyin_TikTok_Download_API/actions). Xác nhận job Publish tested AMD64 image thành công. Image là `ghcr.io/nduytoan/dtk-research:sha-<SHA>`. Không dùng latest.
 
-```bash
-set -euo pipefail
-bash scripts/build-research-amd64.sh
-REV=$(git rev-parse --short=12 HEAD)
-docker save "dtk-research:$REV" | gzip > "/tmp/dtk-$REV.tar.gz"
-cp docker/compose.research.yml /tmp/compose.research.yml
-(cd /tmp && sha256sum "dtk-$REV.tar.gz" compose.research.yml > "dtk-$REV.sha256")
-```
-
-Trên macOS nếu thiếu sha256sum, thay bằng `shasum -a 256`. Sau khi được phép, chuyển đúng ba file tar.gz, yml và sha256 vào thư mục riêng `/home/ndtoan/douyin-studio/releases/<REV>` trên VPS bằng kênh bảo mật. Không cần đưa repo, cookie, bản sao DB hoặc .env lên GitHub. Không ghi đè checkout đang chạy.
-
-## 2. Kiểm tra trước khi dừng dịch vụ
-
-Chạy các khối sau trong cùng phiên Bash. Đặt REV thành mã 12 ký tự ở bước 1. Đặt BACKUP_ROOT thành thư mục trên ổ backup **đã mount riêng**, đủ chỗ cho DB và toàn bộ video. Kiểm tra `docker compose ls` để dùng đúng tên project và các cờ môi trường cũ. Mặc định trong repo là dtk. Nếu trước đây dùng `--env-file` hoặc biến môi trường riêng, giữ nguyên chúng trong tất cả các lệnh.
+Kết nối bằng `ssh -p 8686 ndtoan@TEN_MAY_CHU`. Các lệnh dưới chạy trên VPS Ubuntu 24.04 với Python 3.12, curl, Docker Compose v2, getfacl (gói acl), quyền sử dụng Docker local. Mở cửa sổ bảo trì, chặn yêu cầu mới tại lớp truy cập, chờ queue trống, tránh lịch watchlist sắp chạy. Giữ nguyên phiên Bash. Không chạy bằng root. Không cần git pull trên VPS.
 
 ```bash
 set -euo pipefail
 umask 077
-ROOT=/home/ndtoan/douyin-studio
-cd "$ROOT/Douyin_TikTok_Download_API"
-docker compose ls
-PROJECT=dtk
-: "${REV:?Chưa đặt REV}" "${BACKUP_ROOT:?Chưa đặt thư mục sao lưu}"
-REL="$ROOT/releases/$REV"
-BASE=(docker compose -p "$PROJECT" -f docker/compose.yml -f docker/compose.storage.yml --profile downloader)
-test -s .env && test -s docker/compose.storage.yml
-"${BASE[@]}" ps
-for service in api worker downloader redis postgres; do
-  test -n "$("${BASE[@]}" ps -q "$service")" || exit 1
-done
-df -h "$ROOT" "$BACKUP_ROOT" /var/lib/docker
-du -sh "$ROOT/downloads"
-findmnt -T "$BACKUP_ROOT"
-docker system df
-(cd "$REL" && sha256sum -c "dtk-$REV.sha256")
-docker load -i "$REL/dtk-$REV.tar.gz"
-export DTK_RESEARCH_IMAGE="dtk-research:$REV"
-test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$DTK_RESEARCH_IMAGE")" = linux/amd64
-NEXT=("${BASE[@]}" -f "$REL/compose.research.yml")
-"${NEXT[@]}" config --quiet
-dbsql() { "${BASE[@]}" exec -T postgres psql -X -v ON_ERROR_STOP=1 -U dtk -d dtk -Atc "$1"; }
-test "$(dbsql 'SELECT version_num FROM alembic_version')" = 0017
-dbsql 'SELECT pg_size_pretty(pg_database_size(current_database()))'
-for service in api downloader; do
-  docker inspect --format '{{range .Mounts}}{{println .Source .Destination .RW}}{{end}}' "$("${BASE[@]}" ps -q "$service")"
-done
+cd /home/ndtoan/douyin-studio
+read -rp 'Commit SHA đã duyệt: ' SHA
+[[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || exit 1
+TOOL="$PWD/vps-release-$SHA.py"
+curl --proto '=https' -fsSL "https://raw.githubusercontent.com/NDuyToan/Douyin_TikTok_Download_API/$SHA/scripts/vps-release.py" -o "$TOOL"
+python3 "$TOOL" check
 ```
 
-Dừng nếu sai project, schema khác 0017, dung lượng trống thiếu cho image, WAL và sort snapshot, hoặc mount khác dự kiến. Kiểm tra API đọc và downloader ghi đúng `/home/ndtoan/douyin-studio/downloads` tại `/var/lib/dtk/media`. Vào Settings xác nhận `media.max_bytes = 16106127360` (15 GiB). Không đổi giá trị. Không in toàn bộ config vì có thể lộ secret.
+Script dùng project `dtk`, thư mục `/home/ndtoan/douyin-studio/Douyin_TikTok_Download_API`, cả `docker/compose.yml` và `docker/compose.storage.yml`, profile downloader. Kiểm tra API chỉ bind 127.0.0.1:8000, mount downloads tại /var/lib/dtk/media (API đọc, downloader ghi), Redis 128 MiB, pool 3 + 2, downloader 1 × 2, database dtk, admin, cookie Douyin giải mã được, User Agent, không có proxy gắn với identity kiểm tra, media 15 GiB và 512 MiB/file. Không xác thực cookie với Douyin. Không in giá trị bí mật. Nếu thông số khác, kiểm tra lại cách khởi chạy hiện tại trước khi tiếp tục. Không chỉnh .env để vượt kiểm tra.
 
-## 3. Sao lưu nhất quán
-
-Tạm ngừng truy cập và đợi các tác vụ tải, watchlist và tác vụ khác hoàn tất. Kiểm tra lại task sau khi dừng. Nếu có task đang chạy, khởi động lại các dịch vụ cũ để xử lý xong trước khi tiếp tục. Giữ Redis và PostgreSQL đang chạy.
+## 2. Nâng cấp
 
 ```bash
-B="$BACKUP_ROOT/dtk-$(date +%Y%m%d-%H%M%S)"
-mkdir -m 700 "$B"
-cp -p .env docker/compose.yml docker/compose.storage.yml "$B/"
-if test -f docker/.env; then cp -p docker/.env "$B/docker.env"; fi
-OLD=$(docker inspect -f '{{.Image}}' "$("${BASE[@]}" ps -q api)")
-test "$OLD" = "$(docker inspect -f '{{.Image}}' "$("${BASE[@]}" ps -q worker)")"
-docker image tag "$OLD" "dtk-rollback:$REV"
-printf '%s\n' "$OLD" > "$B/app.image"
-"${BASE[@]}" stop -t 120 api worker downloader
-test "$(dbsql "SELECT count(*) FROM tasks WHERE state IN ('queued','running')")" = 0
-dbsql 'SELECT count(*) FROM archived_contents UNION ALL SELECT count(*) FROM identities' > "$B/counts"
-"${BASE[@]}" exec -T postgres pg_dump -U dtk -d dtk -Fc > "$B/dtk.dump"
-"${BASE[@]}" exec -T postgres pg_restore -l < "$B/dtk.dump" > "$B/manifest"
-test -s "$B/manifest"
-rsync -aH "$ROOT/downloads/" "$B/downloads/"
-rsync -aHnc --itemize-changes "$ROOT/downloads/" "$B/downloads/"
-(cd "$B" && sha256sum dtk.dump .env compose.yml compose.storage.yml > SHA256SUMS && sha256sum -c SHA256SUMS)
+python3 "$TOOL" upgrade "$SHA"
 ```
 
-Nếu rsync báo thiếu quyền, dùng tài khoản backup có quyền đọc, giữ nguyên chủ sở hữu media. Lần đối chiếu phải không có khác biệt. Bảo vệ và mã hóa backup, đặc biệt .env chứa khóa giải mã cookie. Nên thử restore trong máy cô lập trước khi nâng cấp. Nếu dừng tại bước backup, dùng `"${BASE[@]}" start downloader api worker` để mở lại dịch vụ cũ khi chưa thay schema.
+- Pull trước khi dừng dịch vụ, kiểm tra kiến trúc, nhãn commit và khoảng trống ít nhất ba lần dung lượng DB cộng 4 GiB. Nếu GHCR trả 401/403, dừng và kiểm tra quyền đọc package. Gói public không cần token VPS.
+- Lưu ID release theo UTC. Giữ image cũ bằng tag cục bộ. Chỉ dừng api và worker. Yêu cầu queue SQL và Redis trống. Backup nằm trong `/home/ndtoan/douyin-studio/release-backups/<ID>`, quyền riêng của ndtoan. Có .env, docker/.env nếu tồn tại, hai Compose, ACL thư mục, thông tin đối chiếu, pg_dump custom và checksum SHA-256. Xác minh bằng pg_restore đọc danh mục và giải nén toàn bộ. Không đưa bản sao này lên Git hoặc gửi log cấu hình. Nên giữ thêm bản sao mã hóa ngoài VPS.
+- Không sao chép hoặc xóa video. Script không thay đổi mount. Chính sách dọn media khi vượt ngưỡng vẫn áp dụng khi worker hoạt động.
+- Chạy migrate 0017 → 0018, kiểm tra tài khoản, cookie, UA, settings, số bài và bản ghi tải trước khi khởi động lại. Kiểm tra image và health sau khởi động. Nếu lỗi, script cố chạy lại ứng dụng cũ khi queue và schema cho phép. Schema 0018 chỉ thêm bảng/cột/index, ứng dụng cũ có thể chạy trong lúc chờ quyết định phục hồi DB. Không tự ghi đè DB từ bản sao lưu.
+- Trước khi mở lại truy cập, đăng nhập tài khoản cũ, xác nhận Library có dữ liệu, thử lọc và kiểm tra Downloads. Khi đã hoạt động lại, không dùng lệnh upgrade 0017 lần thứ hai. Đây là bản nâng cấp một lần từ 5.2.0.
 
-## 4. Migration và thay ứng dụng
+## 3. Xác nhận bản sao hoặc rollback
+
+Dùng ID đã in, ví dụ dạng YYYYMMDDTHHMMSSZ. Nếu mở phiên SSH khác, đặt lại TOOL trỏ tới file đã tải ở bước 1.
 
 ```bash
-"${NEXT[@]}" run --rm --no-deps migrate
-test "$(dbsql 'SELECT version_num FROM alembic_version')" = 0018
-dbsql 'SELECT count(*) FROM archived_contents UNION ALL SELECT count(*) FROM identities' | diff - "$B/counts"
-"${BASE[@]}" start downloader
-"${NEXT[@]}" up -d --no-build --no-deps --wait api worker
-"${NEXT[@]}" ps
-"${NEXT[@]}" exec -T api python -c 'import urllib.request; print(urllib.request.urlopen("http://127.0.0.1:8000/readyz", timeout=5).status)'
+read -rp 'Release ID: ' ID
+python3 "$TOOL" verify "$ID"
 ```
 
-Các lần quản trị tiếp theo tiếp tục dùng biến DTK_RESEARCH_IMAGE và overlay cuối như NEXT. Lưu lại REV, REL, PROJECT và B riêng trong nhật ký triển khai. Dùng lại BASE để chạy `up` toàn bộ có thể khởi chạy image cũ. Không chạy migration v5.2.0 trên DB đã ở 0018.
-
-Đăng nhập bằng tài khoản cũ, kiểm tra identity Douyin và xem thử video đã lưu. Kiểm tra lại mount, giới hạn 15 GiB và dung lượng. Thử một kênh nhỏ, tạm dừng, mở lại trang rồi tiếp tục, kiểm tra lọc và CSV. Chỉ thử tải một video mới nếu còn đủ chỗ. Khi vượt ngưỡng, cơ chế cũ có thể dọn video chưa ghim. Ghim video cần giữ và lưu backup trước khi tải lượng lớn.
-
-## 5. Rollback
-
-- Nếu migrate lỗi, kiểm tra revision trước khi mở lại. Khi DB vẫn ở 0017 và chưa thay container, dùng lệnh start ở bước 3.
-- Nếu DB đã lên 0018, ưu tiên quay lại image cũ và giữ schema cộng thêm. Tạm dừng tất cả lượt thu thập, đợi hàng đợi trống. Đặc biệt không để worker cũ nhận task có scan_token. Nếu ứng dụng mới không khởi động được và còn task mới, giữ worker dừng để xử lý riêng. Không xóa hàng đợi.
+**Chỉ khi cần phục hồi cả DB và ứng dụng, sau khi xác nhận riêng.** Dữ liệu phát sinh sau backup sẽ nằm ở DB được giữ lại và không hiện trong DB khôi phục. Ngừng truy cập, chờ queue trống. Nếu .env hoặc Compose đã thay đổi ngoài script, đối chiếu và khôi phục đúng bản trong thư mục backup trước. Không tạo secret mới. Nếu schema vẫn là 0017 thì chưa cần khôi phục DB từ dump.
 
 ```bash
-"${NEXT[@]}" stop -t 120 api worker
-test "$(dbsql "SELECT count(*) FROM tasks WHERE state IN ('queued','running')")" = 0
-export DTK_RESEARCH_IMAGE="dtk-rollback:$REV"
-test "$(docker image inspect -f '{{.Id}}' "$DTK_RESEARCH_IMAGE")" = "$(cat "$B/app.image")"
-"${BASE[@]}" start downloader
-"${NEXT[@]}" up -d --no-build --no-deps --wait api worker
-"${NEXT[@]}" ps
+python3 "$TOOL" rollback "$ID" --restore-database
 ```
 
-Kiểm tra lại readyz, đăng nhập, số bài, identity và video cũ. Không dùng downgrade thường quy vì nó bỏ checkpoint và năm cột mới. Nếu cần khôi phục cả DB, dựng **instance tách biệt** cùng PostgreSQL 17 và phiên bản TimescaleDB như lúc backup, dùng database trống, tạo extension timescaledb, chạy `SELECT timescaledb_pre_restore()`, `pg_restore --exit-on-error -U dtk -d dtk` từ dump rồi `SELECT timescaledb_post_restore()`. Dùng bản sao .env với đúng khóa gốc, media từ backup trên thư mục riêng và Redis riêng. Đối chiếu dữ liệu trước khi chuyển lưu lượng. Khôi phục theo thời điểm sẽ thiếu các thay đổi sau backup, cần xác nhận riêng trước khi chuyển. Không ghi đè database hay thư mục video hiện tại.
+Script kiểm tra checksum và image cũ, tạo DB mới cùng instance bằng template0, chạy timescaledb_pre_restore, pg_restore với dừng ngay khi lỗi và timescaledb_post_restore. Chỉ đổi tên sau khi so khớp schema, ba hypertable và dữ liệu. Database hiện hành được giữ dưới tên dtk_retained_<timestamp>, chặn kết nối. Không xóa volume hoặc DB. Mỗi lần phục hồi cần thêm chỗ trống. Nếu mất kết nối giữa lúc đổi tên, dừng ứng dụng và kiểm tra danh sách DB qua psql kết nối database postgres trước khi xử lý tiếp. Không chạy lại mù quáng.
+
+## 4. Quản trị sau nâng cấp
+
+Không thay file gốc. Khi cần tạo lại container, giữ overlay cuối cùng của ID đang dùng. Sau rollback đổi next.yml thành previous.yml. Nếu bỏ overlay, Compose có thể chạy image gốc. Các lệnh quản trị ví dụ sau chỉ đọc trạng thái.
+
+```bash
+cd /home/ndtoan/douyin-studio/Douyin_TikTok_Download_API
+docker compose -p dtk -f docker/compose.yml -f docker/compose.storage.yml \
+  -f "../release-backups/$ID/next.yml" --profile downloader ps
+python3 "$TOOL" check
+```
+
+Không xóa volume, không dọn hàng loạt image, không xóa tag rollback, không chạy lại installer. Không bật browser-rpc hoặc transcriber. Thư mục video-automation không nằm trong phạm vi script.

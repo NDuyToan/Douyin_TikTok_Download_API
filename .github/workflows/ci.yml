@@ -139,10 +139,17 @@ jobs:
           docker compose -f docker/compose.test.yml config -q
       - name: Build (no push)
         run: |
-          docker build --platform linux/amd64 -f docker/Dockerfile -t dtk-research:ci \
+          docker build --platform linux/amd64 --provenance=false --sbom=false -f docker/Dockerfile -t dtk-research:ci \
             --label org.opencontainers.image.source="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
             --label org.opencontainers.image.revision="$GITHUB_SHA" .
           test "$(docker inspect -f '{{.Os}}/{{.Architecture}}' dtk-research:ci)" = linux/amd64
+      - name: Check out original 5.2.0 for the rollback drill
+        if: github.ref == 'refs/heads/codex/douyin-research'
+        uses: actions/checkout@v7
+        with:
+          ref: f8333fe68d088d99df334adf1153df94c632d892
+          path: .ci-base
+          persist-credentials: false
       - name: Exercise packaged migration, API, console, worker, TimescaleDB, Redis and Go downloader
         if: github.ref == 'refs/heads/codex/douyin-research'
         env:
@@ -180,11 +187,12 @@ jobs:
           docker load -i research.tar.gz
           test "$(docker image inspect -f '{{.Os}}/{{.Architecture}}' dtk-research:ci)" = linux/amd64
           test "$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' dtk-research:ci)" = "$GITHUB_SHA"
+          test "$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.source"}}' dtk-research:ci)" = "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
           tag="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/dtk-research:sha-$GITHUB_SHA"
           docker tag dtk-research:ci "$tag"
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           trap 'docker logout ghcr.io' EXIT
-          docker push "$tag"
+          docker push --platform linux/amd64 "$tag"
           echo "Published \`$tag\`" >> "$GITHUB_STEP_SUMMARY"
 
   # Contract tests deliberately do NOT gate merges. They hit the live platform,
