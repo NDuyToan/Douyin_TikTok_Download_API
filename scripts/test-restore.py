@@ -139,8 +139,8 @@ def exercise(dump, project, revision, fixture=False):
     image = source_image(project)
     name = "dtk-test-" + secrets.token_hex(12)
     label = f"{LABEL}={name}"
-    require(dump.read(5) == b"PGDMP", "Expected pg_dump -Fc")
-    dump.seek(0)
+    # Buffered reads advance the descriptor inherited by docker exec. Use pread instead.
+    require(os.pread(dump.fileno(), 5, 0) == b"PGDMP", "Expected pg_dump -Fc")
     size = os.fstat(dump.fileno()).st_size
     require(shutil.disk_usage("/").free > 5 * GIB + 5 * size, "Insufficient free space")
     print("Temporary container and volume", name, flush=True)
