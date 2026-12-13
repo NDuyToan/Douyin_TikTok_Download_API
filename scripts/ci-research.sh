@@ -45,7 +45,8 @@ test "$(sql -c "SELECT count(*) FROM timescaledb_information.hypertables")" = 3
 sql <<'SQL'
 INSERT INTO users(username,password_hash,role) VALUES ('ci','disabled','admin');
 
-INSERT INTO settings(key,value) VALUES ('media.max_bytes','16106127360'),('media.max_file_bytes','536870912')
+-- Prevent automatic live availability checks on synthetic content.
+INSERT INTO settings(key,value) VALUES ('archive.recheck_after_days','0'),('media.max_bytes','16106127360'),('media.max_file_bytes','536870912')
 ON CONFLICT(key) DO UPDATE SET value=excluded.value;
 INSERT INTO archived_contents(platform,content_id,kind,web_url,author_uid,first_seen_at,last_seen_at)
 SELECT 'douyin',i::text,'video','https://www.douyin.com/video/'||i,'author',now(),now()
