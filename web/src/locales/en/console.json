@@ -2293,6 +2293,7 @@
   },
   "library": {
     "research": {
+      "newest": "Newest first",
       "cover": "Cover",
       "author": "Author",
       "stored": "Downloaded",
@@ -2407,6 +2408,8 @@
       "openDownload": "Open the download"
     },
     "page": {
+      "label": "Library pages",
+      "size": "{size} / page",
       "previous": "Previous",
       "next": "Next",
       "number": "Page {page}"

@@ -326,25 +326,42 @@ def verify_state(folder, state):
         require(digest(Path(name)) == digest(folder / name), f"Configuration changed: {name}")
 
 
-def upgrade(sha):
+def upgrade(sha, *, app_only=False):
     require(re.fullmatch(SHA, sha), "Expected full lowercase commit SHA")
     previous = check()
-    require(revision() == "0017", "Only 0017 to 0018 is supported")
+    expected = "0018" if app_only else "0017"
+    require(revision() == expected, f"Expected schema {expected}")
     idle()
     need = int(sql("SELECT pg_database_size(current_database())")) * 3 + 4 * GIB
     require(shutil.disk_usage(ROOT).free > need, "Insufficient space for backup and recovery")
     tag = f"{REPO}:sha-{sha}"
     run("docker", "pull", "--platform", "linux/amd64", tag, stdout=sys.stdout)
-    install_image(tag, sha, previous, need)
+    install_image(tag, sha, previous, need, app_only=app_only)
 
 
-def install_image(tag, sha, previous, need):
+def install_image(tag, sha, previous, need, *, app_only=False):
     img = json.loads(run("docker", "image", "inspect", tag))[0]
     require(
         (img["Os"], img["Architecture"]) == ("linux", "amd64")
         and img["Config"]["Labels"].get("org.opencontainers.image.revision") == sha,
         "Wrong platform or SHA",
     )
+    if app_only:
+        head = run(
+            "docker",
+            "run",
+            "--rm",
+            "--network=none",
+            "--entrypoint",
+            "python",
+            img["Id"],
+            "-c",
+            "from dtk.db.migrate import head_revision; print(head_revision())",
+        )
+        require(head == revision() == "0018", "Image and database must both use schema 0018")
+        if img["Id"] == previous:
+            print("Requested image already running")
+            return
     require(shutil.disk_usage(ROOT).free > need, "Not enough free space after pull")
     stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     folder = BACKUPS / stamp
@@ -360,8 +377,11 @@ def install_image(tag, sha, previous, need):
         stop()
         idle()
         state = backup(folder, previous)
-        migrated = True
-        compose("run", "--no-deps", "--rm", "migrate", overlay=folder / "next.yml")
+        if app_only:
+            require(state["revision"] == "0018", "Database changed during update")
+        else:
+            migrated = True
+            compose("run", "--no-deps", "--rm", "migrate", overlay=folder / "next.yml")
         require(revision() == "0018", "Migration failed")
         verify_state(folder, state)
         start(folder / "next.yml")
@@ -375,10 +395,7 @@ def install_image(tag, sha, previous, need):
                 idle()
             start(folder / "previous.yml")
             require(check() == previous, "Failed to restore previous application")
-        print(
-            "Database retained. Use rollback with the release ID for a full restore.",
-            file=sys.stderr,
-        )
+        print("Database retained. Check the previous application before retrying.", file=sys.stderr)
         raise
     print("Upgrade verified. Keep the backup and next.yml:", folder)
 
@@ -468,6 +485,7 @@ def main():
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("check")
     commands.add_parser("upgrade").add_argument("sha")
+    commands.add_parser("update").add_argument("sha")
     for action in ("verify", "rollback"):
         command = commands.add_parser(action)
         command.add_argument("release")
@@ -508,8 +526,8 @@ def main():
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         if args.command == "check":
             check()
-        elif args.command == "upgrade":
-            upgrade(args.sha)
+        elif args.command in ("upgrade", "update"):
+            upgrade(args.sha, app_only=args.command == "update")
         else:
             require(re.fullmatch(STAMP, args.release), "Invalid release ID")
             folder = BACKUPS / args.release

@@ -45,6 +45,7 @@ import {
   matchingKeys,
   exportCsv,
 } from './libraryResearch'
+import { LibraryPagination } from './LibraryPagination'
 import { ChannelScan } from './ChannelScan'
 import styles from './Library.module.css'
 import { NO_TALLY, eachInTurn, type StopFlag, type Tally } from './downloadRuns'
@@ -55,9 +56,7 @@ import { NO_TALLY, eachInTurn, type StopFlag, type Tally } from './downloadRuns'
  * Browsing, sorting and export are local. Starting a channel scan explicitly
  * requests a fresh feed through the worker.
  *
- * Paging is by cursor, never by page number, because the table is written to
- * while a client walks it - an offset silently skips and repeats rows, and the
- * failure mode is a user who believes they have everything.
+ * Browsing uses numbered pages. Bulk selection and export walk cursors.
  */
 
 const STATS_KEY = ['archive', 'stats'] as const
@@ -147,8 +146,8 @@ interface StoredMedia {
 
 interface ArchivePage {
   items: ArchivedRow[]
-  cursor: string | null
-  has_more: boolean
+  page: number
+  total: number
 }
 
 interface ArchiveStats {
@@ -309,7 +308,7 @@ const MENUS: ReadonlyArray<{
   },
 ]
 
-function queryOf(filters: Filters, cursor: string | null): Record<string, string> {
+function queryOf(filters: Filters): Record<string, string> {
   const params: Record<string, string> = {}
   for (const [key, value] of Object.entries(filters)) if (value) params[key] = value
   for (const key of ['published_from', 'published_until']) {
@@ -320,7 +319,6 @@ function queryOf(filters: Filters, cursor: string | null): Record<string, string
     if (key === 'published_until') date.setDate(date.getDate() + 1)
     params[key] = date.toISOString()
   }
-  if (cursor) params['cursor'] = cursor
   return params
 }
 
@@ -348,20 +346,14 @@ export default function Library() {
     setDraftQ(applied.q)
   }
   const draft: Filters = { ...applied, q: draftQ }
-  // Every cursor walked so far, so Back is a step in the list rather than a
-  // second request the server cannot answer - keyset paging is forward-only.
-  // Kept with the filters it was walked under, so new ones start at page one.
   const [sort, setSort] = useState<SortState | null>(null)
   const [limit, setLimit] = useState('20')
+  const newestFirst = sort?.columnId === 'created' && sort.direction === 'desc'
   const order = sort ? { sort: sort.columnId, direction: sort.direction } : {}
   const filterKey = JSON.stringify([applied, sort, limit])
-  const [walk, setWalk] = useState<{ key: string; trail: Array<string | null>; page: number }>({
-    key: filterKey,
-    trail: [null],
-    page: 0,
-  })
-  const trail = walk.key === filterKey ? walk.trail : [null]
-  const page = walk.key === filterKey ? walk.page : 0
+  const [position, setPosition] = useState({ filterKey, page: 1, pages: 1 })
+  const page = position.filterKey === filterKey ? position.page : 1
+  const results = useRef<HTMLDivElement>(null)
   const opened = openedFrom(params)
   const [view, setView] = useState<ViewMode>('table')
   const [groupBy, setGroupBy] = useState<GroupBy>('none')
@@ -376,8 +368,6 @@ export default function Library() {
   // set two scrolls ago is the usual reason a wall of 66 posts shows four.
   const activeFilters = Object.values(applied).filter(Boolean).length
 
-  const cursor = trail[page] ?? null
-
   const stats = useApiQuery<ArchiveStats>({ key: STATS_KEY, path: paths.archive.stats })
 
   const collections = useApiQuery<{ items: CollectionRow[] }>({
@@ -386,10 +376,20 @@ export default function Library() {
   })
 
   const list = useApiQuery<ArchivePage>({
-    key: ['archive', 'list', filterKey, cursor],
+    key: ['archive', 'list', filterKey, page],
     path: paths.archive.list,
-    params: { ...queryOf(applied, cursor), ...order, limit },
+    params: { ...queryOf(applied), ...order, limit, page: String(page) },
   })
+
+  // Preserve the page window during a request. The server clamps a page
+  // that disappeared when posts were removed.
+  const pages = list.data?.total != null
+    ? Math.max(1, Math.ceil(list.data.total / Number(limit)))
+    : position.filterKey === filterKey ? position.pages : 1
+  const current = list.data?.page ?? page
+  if (position.filterKey !== filterKey || position.page !== current || position.pages !== pages) {
+    setPosition({ filterKey, page: current, pages })
+  }
 
   /** Apply a whole set of filters. The open post closes: it may not be in the result. */
   const search = useCallback(
@@ -492,7 +492,7 @@ export default function Library() {
       // an archive is meant to outgrow one response, and buffering it would
       // make the size of your own data the thing that breaks the export.
       const rows = await apiText(paths.archive.export, {
-        params: { ...queryOf(applied, null), ...order },
+        params: { ...queryOf(applied), ...order },
       })
       saveFile([rows], `archive-${new Date().toISOString().slice(0, 10)}.ndjson`)
       return rows.split('\n').filter(Boolean).length
@@ -510,7 +510,7 @@ export default function Library() {
   /** Everything a bulk action needs, in the shape the API takes. */
   const chosen = useMemo(() => [...selected].map(refOf), [selected])
 
-  const matches = () => matchingKeys({ ...queryOf(applied, null), ...order })
+  const matches = () => matchingKeys({ ...queryOf(applied), ...order })
   const selectAll = useApiMutation<Set<string>, void>(matches, {
     onSuccess: (keys) => setSelected(keys),
     onError: (error) => toast.apiError(error),
@@ -817,6 +817,13 @@ export default function Library() {
         ),
         sortValue: (row) => row.author.nickname,
       },
+      {
+        id: 'created',
+        header: t('library.column.published'),
+        minWidth: '130px',
+        cell: (row) => <PublishedDate value={row.created_at} />,
+        sortValue: (row) => row.created_at,
+      },
       ...METRICS.map((id): Column<ArchivedRow> => ({
         id,
         header: t(`library.research.${id}`),
@@ -868,15 +875,6 @@ export default function Library() {
           </span>
         ),
         sortValue: (row) => row.availability,
-      },
-      {
-        id: 'created',
-        header: t('library.column.published'),
-        width: '180px',
-        mono: true,
-        cell: (row) =>
-          row.created_at ? formatters.date(row.created_at) : <span className="u-muted">—</span>,
-        sortValue: (row) => row.created_at ?? '',
       },
       {
         id: 'seen',
@@ -1211,7 +1209,7 @@ export default function Library() {
         }}
       />
 
-      <div className="u-row-between u-wrap">
+      <div ref={results} className="u-row-between u-wrap" style={{ scrollMarginTop: 80 }}>
         <div className="u-row u-row-wrap" role="tablist" aria-label={t('library.view.label')}>
           {(['grid', 'table'] as const).map((mode) => (
             <Button
@@ -1229,13 +1227,13 @@ export default function Library() {
           ))}
         </div>
         <div className="u-row u-row-wrap">
-          <Select
-            aria-label={t('library.research.size')}
-            value={limit}
-            onChange={(event) => setLimit(event.target.value)}
-            options={['20', '50', '100'].map((value) => ({ value, label: value }))}
-            style={{ width: '96px' }}
-          />
+          <Button
+            variant={newestFirst ? 'primary' : 'secondary'}
+            aria-pressed={newestFirst}
+            onClick={() => setSort(newestFirst ? null : { columnId: 'created', direction: 'desc' })}
+          >
+            {t('library.research.newest')}
+          </Button>
           <Button
             variant="secondary"
             loading={selectAll.isPending}
@@ -1378,35 +1376,19 @@ export default function Library() {
         }}
       />
 
-      {(page > 0 || list.data?.has_more) && (
-        <div className="u-row-between">
-          <Button
-            variant="secondary"
-            disabled={page === 0}
-            onClick={() => {
-              setWalk({ key: filterKey, trail, page: Math.max(0, page - 1) })
-            }}
-          >
-            {t('library.page.previous')}
-          </Button>
-          <span className="u-xs u-muted">{t('library.page.number', { page: page + 1 })}</span>
-          <Button
-            variant="secondary"
-            disabled={!list.data?.has_more}
-            onClick={() => {
-              const next = list.data?.cursor ?? null
-              if (!next) return
-              setWalk({
-                key: filterKey,
-                trail: [...trail.slice(0, page + 1), next],
-                page: page + 1,
-              })
-            }}
-          >
-            {t('library.page.next')}
-          </Button>
-        </div>
-      )}
+      <LibraryPagination
+        page={current}
+        pages={pages}
+        limit={limit}
+        onPage={(target) => {
+          setPosition({ filterKey, page: target, pages })
+          results.current?.scrollIntoView({ block: 'start' })
+        }}
+        onLimit={(value) => {
+          setLimit(value)
+          results.current?.scrollIntoView({ block: 'start' })
+        }}
+      />
 
       <Drawer
         open={opened !== null}
@@ -1810,6 +1792,17 @@ function CollectionManager({
   )
 }
 
+function PublishedDate({ value }: { value: string | null }) {
+  const formatters = useFormatters()
+  return value ? (
+    <time dateTime={value} title={formatters.dateTime(value)}>
+      {formatters.date(value)}
+    </time>
+  ) : (
+    <span className="u-muted">—</span>
+  )
+}
+
 function CoverCard({
   row,
   selected,
@@ -1862,6 +1855,9 @@ function CoverCard({
           </span>
         </span>
         <span className={styles.cardTitle}>{row.title || t('library.untitled')}</span>
+        <span className={styles.sub}>
+          {t('library.column.published')} · <PublishedDate value={row.created_at} />
+        </span>
       </button>
       {/* Outside the card's button, like the checkbox: the author is a second
           thing to click, and a button inside a button is invalid and would

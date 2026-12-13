@@ -48,3 +48,22 @@ async def test_global_order_and_null_ties(client, direction):
     items = support.envelope(filtered)["data"]["items"]
     assert {x["content_id"] for x in items} == {"1", "5"}
     assert all(set(x) == {"platform", "content_id"} for x in items)
+
+    # Numbered jumps use the same complete ordering as the cursor path.
+    for page in (3, 1, 2, 99):
+        response = await client.get(
+            "/api/v1/archive",
+            params={"sort": "digg_count", "direction": direction, "limit": 2, "page": page},
+        )
+        data = support.envelope(response)["data"]
+        start = (min(page, 3) - 1) * 2
+        assert data["total"] == 6 and data["page"] == min(page, 3)
+        assert [row["content_id"] for row in data["items"]] == ids[start : start + 2]
+    for minimum, expected in ((1, 3), (10, 0)):
+        response = await client.get(
+            "/api/v1/archive", params={"page": 5, "limit": 2, "min_digg_count": minimum}
+        )
+        data = support.envelope(response)["data"]
+        assert data["total"] == expected
+        assert data["page"] == (2 if expected else 1)
+        assert len(data["items"]) == (1 if expected else 0)

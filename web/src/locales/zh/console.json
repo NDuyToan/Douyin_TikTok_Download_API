@@ -2293,6 +2293,7 @@
   },
   "library": {
     "research": {
+      "newest": "最新发布优先",
       "cover": "封面",
       "author": "作者",
       "stored": "已下载",
@@ -2407,6 +2408,8 @@
       "openDownload": "查看对应的下载"
     },
     "page": {
+      "label": "内容库分页",
+      "size": "{size} 条/页",
       "previous": "上一页",
       "next": "下一页",
       "number": "第 {page} 页"

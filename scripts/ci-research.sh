@@ -120,4 +120,12 @@ PY
 python3 scripts/ci-release-drill.py offline
 test "$(sql -c 'SELECT version_num FROM alembic_version')" = 0018
 test "$before" = "$(fingerprint)"
+# Start an alternate image on 0018 and rehearse the no-migration update path.
+docker build -t dtk-research:before-update - <<'DOCKER'
+FROM dtk-research:ci
+LABEL dtk.fixture=before-update
+DOCKER
+python3 scripts/ci-release-drill.py update
+test "$(sql -c 'SELECT version_num FROM alembic_version')" = 0018
+test "$before" = "$(fingerprint)"
 python3 scripts/ci-release-drill.py rollback

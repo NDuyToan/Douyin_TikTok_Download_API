@@ -582,6 +582,7 @@ async def search(
     *,
     limit: int = DEFAULT_PAGE,
     cursor: str | None = None,
+    offset: int = 0,
     keys_only: bool = False,
     include_media: bool = True,
 ) -> tuple[list[ArchivedContent], str | None]:
@@ -593,6 +594,8 @@ async def search(
     """
     size = max(1, min(limit, MAX_PAGE))
     statement = _apply(select(ArchivedContent), spec)
+    if offset:
+        statement = statement.offset(offset)
 
     if keys_only:
         statement = statement.options(

@@ -502,3 +502,62 @@
 .exports a:hover {
   text-decoration: underline;
 }
+
+.pagination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  border-top: 1px solid var(--border);
+  padding-top: 16px;
+}
+
+.pagination > button {
+  display: inline-grid;
+  place-items: center;
+  min-width: 32px;
+  height: 32px;
+  padding: 0 5px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.pagination > button:hover:enabled {
+  background: var(--border-subtle);
+}
+
+.pagination > button[aria-current] {
+  border-color: #1677ff;
+  color: #4096ff;
+  font-weight: 600;
+}
+
+.pagination > button:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+
+.pagination > button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+@media (max-width: 600px) {
+  .pagination {
+    justify-content: center;
+    gap: 2px;
+  }
+
+  .pagination > button {
+    min-width: 25px;
+    padding: 0 2px;
+    font-size: 12px;
+  }
+}

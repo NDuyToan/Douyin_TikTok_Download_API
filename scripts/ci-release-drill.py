@@ -28,8 +28,18 @@ elif sys.argv[1] == "offline":
     test_spec.loader.exec_module(offline)
     with (folder / "dtk.dump").open("rb") as dump:
         offline.exercise(dump, release.BASE[3], "0017", fixture=True)
+elif sys.argv[1] == "update":
+    overlay = release.ROOT / "before-update.yml"
+    release.overlay(overlay, "dtk-research:before-update")
+    release.start(overlay)
+    previous = release.check()
+    release.install_image(
+        "dtk-research:ci", os.environ["GITHUB_SHA"], previous, release.GIB, app_only=True
+    )
+    if release.check() == previous:
+        sys.exit("Application update did not replace the old image")
 elif sys.argv[1] == "rollback":
-    (folder,) = release.BACKUPS.iterdir()
+    folder = min(release.BACKUPS.iterdir())
     release.rollback(folder)
 else:
     sys.exit("Unknown drill phase")

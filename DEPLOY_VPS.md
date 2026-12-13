@@ -89,3 +89,21 @@ python3 "$TEST" "$DUMP" --revision 0017
 docker ps -a --filter label=dtk.restore-test
 docker volume ls --filter label=dtk.restore-test
 ```
+
+## 6. Cập nhật ứng dụng khi DB đã ở 0018
+
+Với bản thay đổi Library, tải script theo SHA mới như mục 1, kiểm tra release hiện tại và chờ hàng đợi trống. Chỉ dùng sau khi xác nhận cập nhật. Lệnh sau kiểm tra schema của cả image và database, giữ tag cũ, sao lưu, thay API và worker, bỏ qua migration và kiểm tra lại health.
+
+```bash
+python3 "$TOOL" update "$SHA"
+```
+
+Giữ lại ID mới và dùng next.yml của ID này trong mục 4. Muốn quay lại ứng dụng ngay trước lần update, kiểm tra queue trống và chọn đúng ID của lần update 0018. Dùng previous.yml của ID đó với lệnh sau. Không dùng rollback database 0017 cho lần cập nhật này.
+
+```bash
+cd /home/ndtoan/douyin-studio/Douyin_TikTok_Download_API
+docker compose -p dtk -f docker/compose.yml -f docker/compose.storage.yml \
+  -f "../release-backups/$ID/previous.yml" --profile downloader \
+  up --no-build --no-deps --pull never -d --wait --wait-timeout 240 api worker
+python3 "$TOOL" check
+```

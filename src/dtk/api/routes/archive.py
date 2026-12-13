@@ -42,7 +42,7 @@ from dtk.api.routes.schemas import (
 )
 from dtk.api.routes.support import ok
 from dtk.core.db import session_scope
-from dtk.core.errors import DownloaderDown, ForbiddenScope, NotConfigured, NotFound
+from dtk.core.errors import DownloaderDown, ForbiddenScope, InvalidParam, NotConfigured, NotFound
 from dtk.core.logging import get_logger
 from dtk.core.types import (
     PLATFORM_READ_SCOPES,
@@ -265,6 +265,9 @@ async def list_archive(
     stored: bool | None = STORED_QUERY,
     research: ResearchQuery = Depends(),
     cursor: str | None = CURSOR_QUERY,
+    page: int | None = Query(
+        None, ge=1, description="One-based page number, mutually exclusive with cursor."
+    ),
     limit: int | None = LIMIT_QUERY,
     keys_only: bool = Query(False, description="Return only platform and post IDs for selection."),
     principal: Principal = Depends(enforce_rate_limit),
@@ -287,6 +290,7 @@ async def list_archive(
       than by word, so it behaves the same in Chinese as in English.
     - `cursor` - the cursor from the previous page. Omit it for the first page;
       a response with no cursor was the last page.
+    - `page` - jump to a page and include the filtered total. Clamped to the last page.
     - `limit` - rows per page.
 
     **Returns**
@@ -307,10 +311,21 @@ async def list_archive(
         stored=stored,
     )
     spec = research.apply(spec)
+    size = limit or archive.DEFAULT_PAGE
+    pagination = {}
+    offset = 0
+    if page is not None:
+        if cursor is not None:
+            raise InvalidParam("Use either page or cursor")
+        total = await archive.count(request.state.db, spec)
+        page = min(page, max(1, (total + size - 1) // size))
+        pagination = {"total": total, "page": page}
+        offset = (page - 1) * size
     rows, next_cursor = await archive.search(
         request.state.db,
         spec,
-        limit=limit or archive.DEFAULT_PAGE,
+        limit=size,
+        offset=offset,
         cursor=cursor,
         keys_only=keys_only,
     )
@@ -322,6 +337,7 @@ async def list_archive(
             else await _described(request, principal, rows),
             "cursor": next_cursor,
             "has_more": bool(next_cursor),
+            **pagination,
         },
     )
 
