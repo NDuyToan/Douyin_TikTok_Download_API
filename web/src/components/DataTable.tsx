@@ -61,6 +61,7 @@ export interface DataTableProps<T> {
   /** Persists density and hidden columns per table. */
   storageKey?: string
   defaultSort?: SortState
+  serverSort?: { value: SortState | null; change: (value: SortState | null) => void }
   onRowClick?: (row: T) => void
   selectedIds?: ReadonlySet<string>
   onSelectionChange?: (ids: Set<string>) => void
@@ -162,6 +163,7 @@ export function DataTable<T>({
   emptyAction,
   storageKey,
   defaultSort,
+  serverSort,
   onRowClick,
   selectedIds,
   onSelectionChange,
@@ -182,8 +184,9 @@ export function DataTable<T>({
       hidden: columns.filter((column) => column.defaultHidden).map((column) => column.id),
     },
   )
-  const [sort, setSort] = useState<SortState | null>(defaultSort ?? null)
+  const [localSort, setSort] = useState<SortState | null>(defaultSort ?? null)
 
+  const sort = serverSort ? serverSort.value : localSort
   const hidden = useMemo(() => new Set(preferences.hidden), [preferences.hidden])
   const visibleColumns = useMemo(
     () => columns.filter((column) => !hidden.has(column.id)),
@@ -194,12 +197,12 @@ export function DataTable<T>({
   const flashes = useRowFlashes(data, getRowId, flashValue)
 
   const sorted = useMemo(() => {
-    if (!sort) return data
+    if (serverSort || !sort) return data
     const column = columns.find((entry) => entry.id === sort.columnId)
     if (!column?.sortValue) return data
     const factor = sort.direction === 'asc' ? 1 : -1
     return [...data].sort((a, b) => factor * compare(column.sortValue?.(a), column.sortValue?.(b)))
-  }, [data, sort, columns])
+  }, [data, sort, columns, serverSort])
 
   const selectable = Boolean(onSelectionChange)
   const selected = selectedIds ?? new Set<string>()
@@ -208,7 +211,12 @@ export function DataTable<T>({
 
   const toggleAll = (): void => {
     if (!onSelectionChange) return
-    onSelectionChange(allSelected ? new Set() : new Set(sorted.map(getRowId)))
+    const next = new Set(selected)
+    for (const row of sorted) {
+      if (allSelected) next.delete(getRowId(row))
+      else next.add(getRowId(row))
+    }
+    onSelectionChange(next)
   }
 
   const toggleRow = (id: string): void => {
@@ -249,11 +257,10 @@ export function DataTable<T>({
 
   const toggleSort = (column: Column<T>): void => {
     if (!column.sortValue) return
-    setSort((current) => {
-      if (current?.columnId !== column.id) return { columnId: column.id, direction: 'asc' }
-      if (current.direction === 'asc') return { columnId: column.id, direction: 'desc' }
-      return null
-    })
+    const change = serverSort?.change ?? setSort
+    if (sort?.columnId !== column.id) change({ columnId: column.id, direction: 'asc' })
+    else if (sort.direction === 'asc') change({ columnId: column.id, direction: 'desc' })
+    else change(null)
   }
 
   const setDensity = (density: Density): void => {

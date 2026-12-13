@@ -22,6 +22,7 @@ import {
   Skeleton,
   TranscribeButton,
   type Column,
+  type SortState,
   type ExistingTranscription,
   useToast,
   useTranscriberState,
@@ -33,17 +34,26 @@ import { paths } from '@/lib/endpoints'
 import { atLeast } from '@/lib/roles'
 import { PLATFORMS } from '@/lib/types'
 
+import {
+  METRICS,
+  type Metric,
+  SELECTION_CHUNK,
+  keyOf,
+  refOf,
+  saveFile,
+  withBackoff,
+  matchingKeys,
+  exportCsv,
+} from './libraryResearch'
+import { ChannelScan } from './ChannelScan'
 import styles from './Library.module.css'
 import { NO_TALLY, eachInTurn, type StopFlag, type Tally } from './downloadRuns'
 
 /**
  * What this instance has already collected.
  *
- * The one page in the console that answers from local storage: nothing here
- * spends an identity, nothing is rate limited upstream, and a post that has
- * since been deleted is still here with `availability` saying so. That is the
- * whole reason the archive exists, so the page leads with the totals rather
- * than with a search box.
+ * Browsing, sorting and export are local. Starting a channel scan explicitly
+ * requests a fresh feed through the worker.
  *
  * Paging is by cursor, never by page number, because the table is written to
  * while a client walks it - an offset silently skips and repeats rows, and the
@@ -61,7 +71,8 @@ interface ArchivedAuthor {
   nickname: string | null
 }
 
-interface ArchivedRow {
+export interface ArchivedRow {
+  stats: Record<Metric, number | null>
   platform: string
   content_id: string
   kind: string
@@ -155,21 +166,7 @@ interface ArchiveStats {
   stored_by_platform: Record<string, number>
 }
 
-interface Filters {
-  platform: string
-  kind: string
-  duration_bucket: string
-  availability: string
-  /** A collection id. The one filter here that is not a property of the post. */
-  collection: string
-  /** '' for both, 'true' for downloaded only, 'false' for the rest. */
-  stored: string
-  q: string
-  /** One author's posts, by the platform's stable id - never the nickname. */
-  author_uid: string
-  /** Posts carrying this tag, without the `#`. */
-  tag: string
-}
+type Filters = Record<keyof typeof NO_FILTERS, string>
 
 /** How long a small download usually takes to land, measured on a 9MB post. */
 const STORE_SETTLE_MS = 4000
@@ -177,13 +174,23 @@ const STORE_SETTLE_MS = 4000
 /** One empty page, so a page still loading keeps the same identity each render. */
 const NO_ROWS: ArchivedRow[] = []
 
-/** Posts per call to the selection endpoints - the API's own ceiling. */
-const SELECTION_CHUNK = 500
-
 /** The bulk actions that go one request per post, with a running count. */
 type BulkAction = 'store' | 'transcribe'
 
-const NO_FILTERS: Filters = {
+const NO_FILTERS = {
+  author_name: '',
+  published_from: '',
+  published_until: '',
+  min_digg_count: '',
+  max_digg_count: '',
+  min_comment_count: '',
+  max_comment_count: '',
+  min_share_count: '',
+  max_share_count: '',
+  min_collect_count: '',
+  max_collect_count: '',
+  min_play_count: '',
+  max_play_count: '',
   platform: '',
   kind: '',
   duration_bucket: '',
@@ -199,16 +206,9 @@ const NO_FILTERS: Filters = {
  * The URL name of each filter. The API's, except the author, which links from
  * other pages name `author` (C4 in the console UX notes).
  */
-const PARAM_OF: Readonly<Record<keyof Filters, string>> = {
-  platform: 'platform',
-  kind: 'kind',
-  duration_bucket: 'duration_bucket',
-  availability: 'availability',
-  collection: 'collection',
-  stored: 'stored',
-  q: 'q',
-  author_uid: 'author',
-  tag: 'tag',
+const FILTER_KEYS = Object.keys(NO_FILTERS) as Array<keyof Filters>
+function paramOf(field: keyof Filters): string {
+  return field === 'author_uid' ? 'author' : field
 }
 
 /** Values a menu can hold; anything else in a URL is dropped rather than sent. */
@@ -233,28 +233,20 @@ function filtersFrom(params: URLSearchParams): Filters {
   const linked = params.has('content_id')
   const read = (field: keyof Filters): string => {
     if (field === 'platform' && linked) return ''
-    const value = params.get(PARAM_OF[field]) ?? ''
+    const value = params.get(paramOf(field)) ?? ''
     const known = KNOWN[field]
     return known && !known.includes(value) ? '' : value
   }
-  return {
-    platform: read('platform'),
-    kind: read('kind'),
-    duration_bucket: read('duration_bucket'),
-    availability: read('availability'),
-    collection: read('collection'),
-    stored: read('stored'),
-    q: read('q'),
-    author_uid: read('author_uid'),
-    tag: read('tag'),
-  }
+  const filters = { ...NO_FILTERS }
+  for (const field of FILTER_KEYS) filters[field] = read(field)
+  return filters
 }
 
 /** The URL patch that applies `next` in full. */
 function filterPatch(next: Filters): Record<string, string | null> {
   const patch: Record<string, string | null> = {}
-  for (const field of Object.keys(PARAM_OF) as Array<keyof Filters>) {
-    patch[PARAM_OF[field]] = next[field] || null
+  for (const field of FILTER_KEYS) {
+    patch[paramOf(field)] = next[field] || null
   }
   return patch
 }
@@ -317,20 +309,17 @@ const MENUS: ReadonlyArray<{
   },
 ]
 
-/** The key a selected post is held under. Neither half is unique on its own. */
-function keyOf(row: { platform: string; content_id: string }): string {
-  return `${row.platform}:${row.content_id}`
-}
-
-/** Back to the pair the API takes. */
-function refOf(key: string): { platform: string; content_id: string } {
-  const cut = key.indexOf(':')
-  return { platform: key.slice(0, cut), content_id: key.slice(cut + 1) }
-}
-
 function queryOf(filters: Filters, cursor: string | null): Record<string, string> {
   const params: Record<string, string> = {}
   for (const [key, value] of Object.entries(filters)) if (value) params[key] = value
+  for (const key of ['published_from', 'published_until']) {
+    const day = params[key]
+    if (!day) continue
+    const date = new Date(day + 'T00:00:00')
+    if (!Number.isFinite(date.getTime())) continue
+    if (key === 'published_until') date.setDate(date.getDate() + 1)
+    params[key] = date.toISOString()
+  }
   if (cursor) params['cursor'] = cursor
   return params
 }
@@ -343,7 +332,7 @@ export default function Library() {
 
   // The filters and the open post live in the URL, so the other pages can
   // link to an author, a tag or one post, and a narrowed view survives a
-  // reload. Only the search text has a draft: the menus apply as they change.
+  // reload. Menus apply immediately. Search submits the text and ranges.
   const [params, setParams] = useSearchParams()
   const setUrl = useCallback(
     (patch: Record<string, string | null>) => {
@@ -362,18 +351,19 @@ export default function Library() {
   // Every cursor walked so far, so Back is a step in the list rather than a
   // second request the server cannot answer - keyset paging is forward-only.
   // Kept with the filters it was walked under, so new ones start at page one.
-  const filterKey = JSON.stringify(applied)
-  const [walk, setWalk] = useState<{ key: string; trail: Array<string | null>; page: number }>(
-    { key: filterKey, trail: [null], page: 0 },
-  )
+  const [sort, setSort] = useState<SortState | null>(null)
+  const [limit, setLimit] = useState('20')
+  const order = sort ? { sort: sort.columnId, direction: sort.direction } : {}
+  const filterKey = JSON.stringify([applied, sort, limit])
+  const [walk, setWalk] = useState<{ key: string; trail: Array<string | null>; page: number }>({
+    key: filterKey,
+    trail: [null],
+    page: 0,
+  })
   const trail = walk.key === filterKey ? walk.trail : [null]
   const page = walk.key === filterKey ? walk.page : 0
   const opened = openedFrom(params)
-  // Covers by default: an archive of posts looks like a wall of posts, and the
-  // material for it - title, cover, author, duration - is already on the row.
-  // The table stays for the questions a grid cannot answer, like sorting by
-  // duration or scanning availability down a column.
-  const [view, setView] = useState<ViewMode>('grid')
+  const [view, setView] = useState<ViewMode>('table')
   const [groupBy, setGroupBy] = useState<GroupBy>('none')
   // Selection is by key rather than by row, so it survives a poll replacing the
   // objects underneath it. It is deliberately NOT cleared when the page turns:
@@ -396,9 +386,9 @@ export default function Library() {
   })
 
   const list = useApiQuery<ArchivePage>({
-    key: ['archive', 'list', applied, cursor],
+    key: ['archive', 'list', filterKey, cursor],
     path: paths.archive.list,
-    params: queryOf(applied, cursor),
+    params: { ...queryOf(applied, cursor), ...order, limit },
   })
 
   /** Apply a whole set of filters. The open post closes: it may not be in the result. */
@@ -501,8 +491,10 @@ export default function Library() {
       // Streamed as newline-delimited JSON rather than assembled server-side:
       // an archive is meant to outgrow one response, and buffering it would
       // make the size of your own data the thing that breaks the export.
-      const rows = await apiText(paths.archive.export, { params: queryOf(applied, null) })
-      saveNdjson(rows, `archive-${new Date().toISOString().slice(0, 10)}.ndjson`)
+      const rows = await apiText(paths.archive.export, {
+        params: { ...queryOf(applied, null), ...order },
+      })
+      saveFile([rows], `archive-${new Date().toISOString().slice(0, 10)}.ndjson`)
       return rows.split('\n').filter(Boolean).length
     },
     {
@@ -517,6 +509,22 @@ export default function Library() {
 
   /** Everything a bulk action needs, in the shape the API takes. */
   const chosen = useMemo(() => [...selected].map(refOf), [selected])
+
+  const matches = () => matchingKeys({ ...queryOf(applied, null), ...order })
+  const selectAll = useApiMutation<Set<string>, void>(matches, {
+    onSuccess: (keys) => setSelected(keys),
+    onError: (error) => toast.apiError(error),
+  })
+  const csv = useApiMutation<number, void>(
+    async () => {
+      const refs = chosen.length ? chosen : [...(await matches())].map(refOf)
+      return exportCsv(refs)
+    },
+    {
+      onSuccess: (count) => toast.success(t('library.toast.exported', { count })),
+      onError: (error) => toast.apiError(error),
+    },
+  )
 
   const afterBulk = (message: string): void => {
     void invalidate(['archive'])
@@ -538,7 +546,7 @@ export default function Library() {
           body: { items: chosen.slice(start, start + SELECTION_CHUNK) },
         })
       }
-      saveNdjson(rows, `archive-selected-${new Date().toISOString().slice(0, 10)}.ndjson`)
+      saveFile([rows], `archive-selected-${new Date().toISOString().slice(0, 10)}.ndjson`)
       return rows.split('\n').filter(Boolean).length
     },
     {
@@ -629,10 +637,10 @@ export default function Library() {
     void runBulk('store', async (ref) => {
       // skip_existing: what is already on the disk is reported, not fetched
       // twice - the same rule the author run on Downloads follows.
-      const result: { reused?: string | null } = await apiPost(
-        paths.downloads.create,
-        { ...ref, skip_existing: true },
-        { awaitTask: false },
+      const result: { reused?: string | null } = await withBackoff(
+        () =>
+          apiPost(paths.downloads.create, { ...ref, skip_existing: true }, { awaitTask: false }),
+        bulkStop.current.flag,
       )
       return result.reused ? 'skipped' : 'done'
     })
@@ -669,8 +677,7 @@ export default function Library() {
   )
 
   const removeFromCollection = useApiMutation<{ removed: number }, string>(
-    (collectionId) =>
-      apiPost(paths.archive.collectionItemsRemove(collectionId), { items: chosen }),
+    (collectionId) => apiPost(paths.archive.collectionItemsRemove(collectionId), { items: chosen }),
     {
       onSuccess: (result) => {
         afterBulk(t('library.toast.removedFromCollection', { count: result.removed }))
@@ -733,9 +740,7 @@ export default function Library() {
 
   // The open post, from this page when it is on it and read on its own when
   // it is not - a link from Downloads or Transcriptions names any post.
-  const listedPost = opened
-    ? (items.find((row) => keyOf(row) === keyOf(opened)) ?? null)
-    : null
+  const listedPost = opened ? (items.find((row) => keyOf(row) === keyOf(opened)) ?? null) : null
   const single = useApiQuery<ArchivedRow>({
     key: ['archive', 'post', opened?.platform, opened?.content_id],
     path: opened ? paths.archive.post(opened.platform, opened.content_id) : paths.archive.list,
@@ -745,12 +750,11 @@ export default function Library() {
   const inspecting = opened ? (listedPost ?? single.data ?? null) : null
 
   /** Who the author filter names, in words when any row on screen says. */
-  const authorName =
-    applied.author_uid
-      ? (items.find((row) => row.author.uid === applied.author_uid)?.author.nickname ??
-        (inspecting?.author.uid === applied.author_uid ? inspecting.author.nickname : null) ??
-        applied.author_uid)
-      : ''
+  const authorName = applied.author_uid
+    ? (items.find((row) => row.author.uid === applied.author_uid)?.author.nickname ??
+      (inspecting?.author.uid === applied.author_uid ? inspecting.author.nickname : null) ??
+      applied.author_uid)
+    : ''
 
   /** The stored video of whatever is open in the drawer, as a URL, or null. */
   const exportableVideo =
@@ -761,35 +765,79 @@ export default function Library() {
   const columns: Array<Column<ArchivedRow>> = useMemo(
     () => [
       {
+        id: 'cover',
+        header: t('library.research.cover'),
+        width: '76px',
+        cell: (row) => {
+          const src = row.stored?.cover
+            ? paths.downloads.file(row.stored.download_id, row.stored.cover)
+            : row.cover_url
+          return src ? (
+            <img
+              src={src}
+              alt=""
+              loading="lazy"
+              referrerPolicy="no-referrer"
+              width={48}
+              height={60}
+              style={{ objectFit: 'cover', borderRadius: 'var(--radius-sm)' }}
+              onError={(e) => {
+                e.currentTarget.hidden = true
+              }}
+            />
+          ) : (
+            '—'
+          )
+        },
+      },
+      {
         id: 'title',
         header: t('library.column.post'),
         width: '40%',
         cell: (row) => (
           <div className={styles.cell}>
             <span className="u-truncate" title={row.title}>
-              {row.title || <span className="u-muted">{t('library.untitled')}</span>}
-            </span>
-            <span className={styles.sub}>
-              <AuthorButton
-                row={row}
-                onPick={(uid) => {
-                  narrow('author_uid', uid)
-                }}
-              />{' '}
-              · {row.platform}
+              {row.title || row.description || (
+                <span className="u-muted">{t('library.untitled')}</span>
+              )}
             </span>
           </div>
         ),
         sortValue: (row) => row.title,
       },
       {
+        id: 'author',
+        header: t('library.research.author'),
+        minWidth: '130px',
+        cell: (row) => (
+          <div className={styles.cell}>
+            <AuthorButton row={row} onPick={(uid) => narrow('author_uid', uid)} />
+            <span className={styles.sub}>{row.platform}</span>
+          </div>
+        ),
+        sortValue: (row) => row.author.nickname,
+      },
+      ...METRICS.map((id): Column<ArchivedRow> => ({
+        id,
+        header: t(`library.research.${id}`),
+        minWidth: '105px',
+        align: 'right',
+        mono: true,
+        cell: (row) => (row.stats[id] === null ? '—' : formatters.number(row.stats[id])),
+        sortValue: (row) => row.stats[id],
+      })),
+      {
+        id: 'stored',
+        header: t('library.research.stored'),
+        cell: (row) => (row.stored ? '✓' : '—'),
+      },
+      {
         id: 'kind',
+        defaultHidden: true,
         header: t('library.column.kind'),
         width: '130px',
         cell: (row) => (
-          <span className="u-xs">
-            {t(`library.kind.${row.kind}`, { defaultValue: row.kind })}
-          </span>
+          <span className="u-xs">{t(`library.kind.${row.kind}`, { defaultValue: row.kind })}</span>
         ),
         sortValue: (row) => row.kind,
       },
@@ -928,12 +976,18 @@ export default function Library() {
         ))}
       </div>
 
+      {atLeast(session.data?.role, 'operator') && (
+        <ChannelScan
+          onBrowse={(id) => search({ ...NO_FILTERS, author_uid: id, platform: 'douyin' })}
+        />
+      )}
       <Card title={t('library.filter.title')} description={t('library.filter.description')}>
         <form
           className={styles.filters}
           onSubmit={(event) => {
             event.preventDefault()
-            search(draft)
+            const form = new FormData(event.currentTarget)
+            search({ ...draft, ...Object.fromEntries(form) })
           }}
         >
           {/* The search row spans the grid: it is the only control here that
@@ -1006,6 +1060,56 @@ export default function Library() {
             </Select>
           </div>
 
+          <div
+            key={JSON.stringify([
+              applied.author_name,
+              applied.published_from,
+              applied.published_until,
+              ...METRICS.flatMap((m) => [applied[`min_${m}`], applied[`max_${m}`]]),
+            ])}
+            className="u-stack"
+          >
+            <div className={styles.menus}>
+              {(['author_name', 'published_from', 'published_until'] as const).map((field) => (
+                <Input
+                  key={field}
+                  label={t(`library.research.${field}`)}
+                  type={field === 'author_name' ? 'text' : 'date'}
+                  name={field}
+                  defaultValue={applied[field]}
+                />
+              ))}
+            </div>
+            <details
+              open={METRICS.some((m) => Boolean(applied[`min_${m}`] || applied[`max_${m}`]))}
+            >
+              <summary style={{ cursor: 'pointer' }}>{t('library.research.ranges')}</summary>
+              <div className={styles.menus}>
+                {METRICS.map((metric) => (
+                  <div key={metric}>
+                    <span className="u-xs">{t(`library.research.${metric}`)}</span>
+                    {(['min', 'max'] as const).map((bound) => {
+                      const field = `${bound}_${metric}` as const
+                      return (
+                        <Input
+                          key={field}
+                          type="number"
+                          min={0}
+                          name={field}
+                          aria-label={
+                            t(`library.research.${metric}`) + ' ' + t(`library.research.${bound}`)
+                          }
+                          placeholder={t(`library.research.${bound}`)}
+                          defaultValue={applied[field]}
+                        />
+                      )
+                    })}
+                  </div>
+                ))}
+              </div>
+              <Button type="submit">{t('library.filter.action')}</Button>
+            </details>
+          </div>
           {/* The two filters with no menu: an author and a tag are picked by
               clicking one on a post, so they show here as chips, each with
               its own way back out. */}
@@ -1124,6 +1228,31 @@ export default function Library() {
             </Button>
           ))}
         </div>
+        <div className="u-row u-row-wrap">
+          <Select
+            aria-label={t('library.research.size')}
+            value={limit}
+            onChange={(event) => setLimit(event.target.value)}
+            options={['20', '50', '100'].map((value) => ({ value, label: value }))}
+            style={{ width: '96px' }}
+          />
+          <Button
+            variant="secondary"
+            loading={selectAll.isPending}
+            disabled={!items.length || !!bulkRun}
+            onClick={() => selectAll.mutate()}
+          >
+            {t('library.research.all')}
+          </Button>
+          <Button
+            variant="secondary"
+            loading={csv.isPending}
+            disabled={!items.length && !selected.size}
+            onClick={() => csv.mutate()}
+          >
+            {t(selected.size ? 'library.research.csvSelected' : 'library.research.csv')}
+          </Button>
+        </div>
         {view === 'grid' ? (
           <Select
             aria-label={t('library.group.label')}
@@ -1143,6 +1272,7 @@ export default function Library() {
       {view === 'table' ? (
         <DataTable
           columns={columns}
+          serverSort={{ value: sort, change: setSort }}
           rows={items}
           getRowId={keyOf}
           selectedIds={selected}
@@ -1266,7 +1396,11 @@ export default function Library() {
             onClick={() => {
               const next = list.data?.cursor ?? null
               if (!next) return
-              setWalk({ key: filterKey, trail: [...trail.slice(0, page + 1), next], page: page + 1 })
+              setWalk({
+                key: filterKey,
+                trail: [...trail.slice(0, page + 1), next],
+                page: page + 1,
+              })
             }}
           >
             {t('library.page.next')}
@@ -1371,15 +1505,7 @@ export default function Library() {
  * so rather than showing a broken image.
  */
 /** "N of M downloaded", and a way to see those N. */
-function StoredFooter({
-  stored,
-  of,
-  onShow,
-}: {
-  stored: number
-  of: number
-  onShow: () => void
-}) {
+function StoredFooter({ stored, of, onShow }: { stored: number; of: number; onShow: () => void }) {
   const { t } = useTranslation(['console', 'common'])
   const formatters = useFormatters()
 
@@ -1717,25 +1843,25 @@ function CoverCard({
         />
       </label>
       <button type="button" className={styles.card} onClick={() => onOpen(row)}>
-      <span className={styles.thumb}>
-        {cover ? (
-          <img src={cover} alt="" loading="lazy" />
-        ) : (
-          <span className={styles.thumbEmpty}>{t('library.card.noCover')}</span>
-        )}
-        <span className={styles.badges}>
-          <span className={styles.chip}>
-            {row.duration_ms ? formatters.duration(row.duration_ms) : row.kind}
-          </span>
-          {row.stored ? (
-            <span className={styles.chip} title={t('library.card.savedHint')}>
-              {row.stored.video ? <PlayIcon size={10} /> : <DownloadIcon size={10} />}
-              {formatters.bytes(row.stored.bytes_total)}
+        <span className={styles.thumb}>
+          {cover ? (
+            <img src={cover} alt="" loading="lazy" />
+          ) : (
+            <span className={styles.thumbEmpty}>{t('library.card.noCover')}</span>
+          )}
+          <span className={styles.badges}>
+            <span className={styles.chip}>
+              {row.duration_ms ? formatters.duration(row.duration_ms) : row.kind}
             </span>
-          ) : null}
+            {row.stored ? (
+              <span className={styles.chip} title={t('library.card.savedHint')}>
+                {row.stored.video ? <PlayIcon size={10} /> : <DownloadIcon size={10} />}
+                {formatters.bytes(row.stored.bytes_total)}
+              </span>
+            ) : null}
+          </span>
         </span>
-      </span>
-      <span className={styles.cardTitle}>{row.title || t('library.untitled')}</span>
+        <span className={styles.cardTitle}>{row.title || t('library.untitled')}</span>
       </button>
       {/* Outside the card's button, like the checkbox: the author is a second
           thing to click, and a button inside a button is invalid and would
@@ -1794,20 +1920,6 @@ function FilterChip({
       </button>
     </span>
   )
-}
-
-/** Hand the browser newline-delimited JSON, as the archive export streams it. */
-function saveNdjson(rows: string, filename: string): void {
-  const href = URL.createObjectURL(new Blob([rows], { type: 'application/x-ndjson' }))
-  const anchor = document.createElement('a')
-  anchor.href = href
-  anchor.download = filename
-  document.body.appendChild(anchor)
-  anchor.click()
-  anchor.remove()
-  window.setTimeout(() => {
-    URL.revokeObjectURL(href)
-  }, 1_000)
 }
 
 /**
@@ -1873,10 +1985,7 @@ function Detail({
     [t('library.column.published'), row.created_at ? formatters.dateTime(row.created_at) : '—'],
     [t('library.column.lastSeen'), formatters.dateTime(row.last_seen_at)],
     [t('library.detail.firstSeen'), formatters.dateTime(row.first_seen_at)],
-    [
-      t('library.column.duration'),
-      row.duration_ms ? formatters.duration(row.duration_ms) : '—',
-    ],
+    [t('library.column.duration'), row.duration_ms ? formatters.duration(row.duration_ms) : '—'],
     // Derived values get translated like any other label. Leaving "fhd" and
     // "cjk" raw would make a deterministic classification read like an internal
     // enum somebody forgot about, which is exactly what it is not.
@@ -1932,7 +2041,9 @@ function Detail({
           retry - lives on the Downloads page; this goes straight to it. */}
       {row.stored ? (
         <p className={styles.crossLinks}>
-          <Link href={downloadHref(row.stored.download_id)}>{t('library.detail.openDownload')}</Link>
+          <Link href={downloadHref(row.stored.download_id)}>
+            {t('library.detail.openDownload')}
+          </Link>
         </p>
       ) : null}
 

@@ -56,6 +56,7 @@ TABLES = (
     "watchlist",
     "transcriptions",
     "media_downloads",
+    "channel_scans",
     "archived_contents",
     "archived_authors",
     "audit_log",

@@ -1,0 +1,38 @@
+# Tiến độ nâng cấp Douyin v5.2.0
+
+Ngày 13/12/2026 · Nhánh `codex/douyin-research` · Migration `0017 → 0018`. Chưa triển khai VPS hoặc đẩy mã lên GitHub.
+
+## Cách sử dụng
+
+1. Đăng nhập bằng admin hoặc operator, mở Library → Collect a Douyin channel. Dán URL đầy đủ dạng `https://www.douyin.com/user/<sec_user_id>` hoặc mã sec_user_id. Chọn Open channel → Scan full history. Link rút gọn chưa được hỗ trợ trong form này.
+2. Xem số trang và số bài đã xử lý. Pause dừng tại checkpoint đã commit. Resume tiếp tục từ đó. Đóng trình duyệt không dừng worker. Mở lại đúng kênh để điều khiển. Bấm tên tác giả để xem kết quả. Số bài đã xử lý có thể gồm bài ghim lặp, Library giữ một hàng cho mỗi cặp nền tảng và ID.
+3. Sau lượt hoàn tất, Check for new posts đọc từ đầu tới bài cuối trang đầu của lần trước. Nếu bài mốc biến mất, worker đi tới cuối feed. Nếu kênh ghim lại bài mốc hoặc đổi thứ tự nhiều, quét toàn bộ để đối soát. Cập nhật này do người dùng kích hoạt. Watchlist vẫn dùng cho lịch định kỳ cũ.
+4. Lọc theo tên hoặc bấm tác giả để lọc chính xác theo ID. Khoảng ngày đăng tính cả hai ngày theo giờ trình duyệt. Mở Engagement ranges, nhập ngưỡng rồi Search. Bấm tiêu đề cột để đổi chiều toàn tập. Dùng Columns để ẩn hiện, chọn 20/50/100 dòng. Dấu gạch ngang là chưa có số liệu, 0 là số được trả về. Chọn Kind → Video để loại bài ảnh.
+5. Chọn từng dòng, chọn trang hoặc Select all matches. Lựa chọn tồn tại xuyên trang và bộ lọc cho tới khi bỏ chọn. Kiểm tra số đã chọn trước khi tải hoặc xóa. CSV xuất lựa chọn hiện tại, nếu chưa chọn sẽ xuất kết quả đã lọc. URL trong CSV là trang gốc bền vững. Khi nhập Excel, đặt content_id và author_uid là Text để bảo toàn ID dài.
+6. Giữ trang mở khi gửi yêu cầu tải hàng loạt hoặc xuất CSV. Downloads cho biết kết quả thực tế của từng job. Đã lưu hoặc đang tải được bỏ qua khi tải hàng loạt. Mirror đã hết hạn hoặc thiếu có thể cần đọc lại bài. Cơ chế dọn media cũ vẫn hoạt động theo cấu hình 15 GiB.
+
+## Đã thực hiện
+
+- GET và POST `/api/v1/archive/channel` theo dõi và điều khiển thu thập. Mỗi task Backfill xử lý tối đa 5 trang rồi xếp tiếp vào hàng đợi, không giới hạn tổng số trang. Khóa hàng và mã lượt chạy ngăn task cũ ghi đè. Lưu bài và cursor cùng giao dịch. Tôn trọng scheduler, khoảng nghỉ mặc định 3 giây, tối thiểu 1 giây, retry lỗi kết nối tối đa 2 lần với thời gian chờ tăng dần. Lỗi đăng nhập, guest, giới hạn nền tảng hoặc cursor lặp sẽ tạm dừng. Chỉ lấy được nội dung mà Douyin trả cho tài khoản hiện tại.
+- Migration thêm channel_scans, năm cột nullable và index lượt thích. Lấy snapshot video mới nhất đã có, giữ giá trị đã biết khi payload mới thiếu trường. Bài cũ không có snapshot có thể thiếu số liệu. Library không gọi detail để điền vào ô trống.
+- API lọc và sắp xếp theo keyset với khóa phụ platform và content_id. Chọn toàn bộ chỉ đọc khóa theo nhóm tối đa 200. CSV dùng API export có kiểm tra quyền theo nhóm 500, UTF-8 BOM và chống công thức. Chọn toàn bộ hay xuất file lớn cần bộ nhớ trình duyệt tỷ lệ với số kết quả. Nếu dữ liệu thay đổi trong lúc đi qua nhiều trang, hãy làm mới và chọn lại sau khi thu thập xong.
+- Giữ UI tiếng Anh và Trung hiện có, cùng Grid, drawer, bộ sưu tập, NDJSON, API Backfill cũ và luồng tải Go hiện có. Thêm script build và overlay AMD64 riêng. Không sửa giá trị cấu hình VPS.
+
+## Kết quả kiểm tra
+
+| Kiểm tra | Kết quả |
+| --- | --- |
+| Ruff check, format, mypy | Đạt |
+| pytest tests/unit tests/replay | 3.485 đạt, dùng khóa ngẫu nhiên tạm |
+| npm run verify | TypeScript, ESLint, i18n và Vite build đạt |
+| uv build --wheel | Có migration 0018 và module channel_scans trong wheel |
+| PostgreSQL 19 tạm qua Unix socket | Upgrade, downgrade, upgrade trên schema thử, giữ 75 hàng. Kiểm tra 12 khóa sắp xếp hai chiều, NULL, đồng hạng, lọc và FastAPI với xác thực thay thế |
+| Worker trên PostgreSQL tạm | 43 trang với nguồn và queue thử, trang trùng, retry, chống chạy kép, pause/resume và cập nhật. Unit test thêm 80 trang |
+| Chrome headless | Build thật và API thử. Kiểm tra mở kênh bằng ID, bắt đầu, tạm dừng, hiển thị Resume, lọc, sắp xếp, chọn toàn bộ và CSV. Đã sửa lỗi refresh lặp |
+| Build script và hướng dẫn | Kiểm tra cú pháp Bash và YAML. Chưa chạy Docker |
+
+## Còn lại trước khi phát hành
+
+- Máy Mac hiện không có Docker. Cần build và xác thực image linux/amd64, chạy integration đủ stack PostgreSQL 17/TimescaleDB và Redis, kiểm tra tải thật qua Go Downloader trên môi trường cách ly. Thử nghiệm PostgreSQL cục bộ dùng bảng snapshot thường và không thay thế bước này.
+- Chưa dùng cookie thật. Cần kiểm tra số bài của kênh đối chiếu, CDN thumbnail và tình huống cookie hết hạn. Ảnh bìa ưu tiên file đã lưu, link CDN cũ có thể hết hạn.
+- File docker/compose.storage.yml chỉ có trên VPS theo mô tả. Chưa kiểm tra nội dung hoặc mount thực tế. Theo DEPLOY_VPS.md để backup, thử restore và kiểm tra dung lượng trước triển khai. Chờ xác nhận của chủ VPS.

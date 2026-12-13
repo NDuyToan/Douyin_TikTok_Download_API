@@ -9,6 +9,9 @@
 # --- credentials and local configuration ---------------------------------
 .env
 .env.*
+**/.env
+**/.env.*
+docker/compose.storage.yml
 *.local.yaml
 *.local.yml
 secrets/

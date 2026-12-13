@@ -1,0 +1,13 @@
+# Last overlay only. Keep the existing project, storage override and sidecars.
+x-research: &research
+  platform: linux/amd64
+  image: ${DTK_RESEARCH_IMAGE:?Set DTK_RESEARCH_IMAGE to the verified local image}
+  pull_policy: never
+
+services:
+  migrate:
+    <<: *research
+  api:
+    <<: *research
+  worker:
+    <<: *research

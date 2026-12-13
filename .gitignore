@@ -33,6 +33,7 @@ htmlcov/
 # Per machine by definition - a contributor's compose.host.yml once rode along
 # in a pull request - and the models are half a gigabyte.
 /compose.host.yml
+/docker/compose.storage.yml
 /compose.host.yml.old
 /dtkctl
 /.env.upgrade.*

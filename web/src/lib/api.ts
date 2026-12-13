@@ -840,7 +840,11 @@ export async function apiText(
       // A non-JSON error body from a proxy in front of the API. The status is
       // all there is, and pretending otherwise would invent a code.
     }
-    throw new ApiError(isErrorCode(code) ? code : 'INTERNAL', message, { kind: 'api' })
+    throw new ApiError(isErrorCode(code) ? code : 'INTERNAL', message, {
+      kind: 'api',
+      status: response.status,
+      retryAfter: numberHeader(response.headers, 'Retry-After'),
+    })
   }
   return response.text()
 }

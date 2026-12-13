@@ -12,8 +12,8 @@ backfill is a one-off with a very different cost, and conflating them would
 make every scheduled run as expensive as the deepest one anybody ever wanted.
 
 Both run through :class:`dtk.services.fetch.FetchService` - the same pipeline,
-pool and scheduler as everything else - and both are bounded by an explicit
-ceiling rather than by how much history happens to exist.
+pool and scheduler as everything else. Channel scans enqueue a continuation
+after a bounded chunk, sharing the queue with interactive work.
 
 A NOT_FOUND here is the *finding*, not a failure: it is what "this post is
 gone" looks like from the outside, and the sweep records it and moves on. Any
@@ -31,7 +31,7 @@ from typing import TYPE_CHECKING, Any, Final
 from dtk.core.errors import ContentPrivate, DtkError, ErrorCode, Internal, InvalidParam
 from dtk.core.logging import get_logger
 from dtk.core.types import Platform
-from dtk.services import archive
+from dtk.services import archive, channel_scans
 from dtk.services.fetch import FetchContext
 from dtk.worker import registry
 
@@ -206,10 +206,7 @@ async def backfill(
 ) -> dict[str, Any]:
     """Walk one author's history and archive every page.
 
-    Stops at the first page that returns nothing new, at the page ceiling, or
-    when the platform says there is no more - whichever comes first. The first
-    of those matters most: an author whose whole history is already archived
-    costs one request, not twenty.
+    The original operation is bounded. A scan token selects the resumable path.
     """
     fetch = deps.fetch
     if fetch is None:
@@ -219,6 +216,8 @@ async def backfill(
     author_id = str(params.get("author_id") or "").strip()
     if not author_id:
         raise InvalidParam("author_id is required")
+    if platform is Platform.DOUYIN and params.get("scan_token"):
+        return await _scan(deps, session, author_id, str(params["scan_token"]))
     pages = min(max(int(params.get("pages") or 5), 1), MAX_PAGES)
 
     config = deps.config()
@@ -285,6 +284,69 @@ async def backfill(
         "archived": archived,
         "stopped": stopped,
     }
+
+
+async def _scan(
+    deps: OperationDeps, session: AsyncSession, author: str, token: str
+) -> dict[str, Any]:
+    fetch = deps.fetch
+    assert fetch is not None
+    config = deps.config()
+    pause = max(1.0, float(config.get("archive.recheck_pause_seconds")))
+    for _ in range(5):
+        for attempt in range(3):
+            await asyncio.sleep(pause * 2**attempt)
+            scan = await channel_scans.locked(session, author)
+            data = scan.progress
+            await session.commit()
+            if data.get("token") != token or data["state"] != "running":
+                return {"stopped": "paused or superseded"}
+            request = {"author_id": author, "count": 20, "cursor": data["cursor"] or "0"}
+            call = registry.resolve("douyin.author_posts", request, config)
+            parsed: list[Any] = []
+            try:
+                response = await fetch.fetch(
+                    session,
+                    call.platform,
+                    call.endpoint,
+                    call.params,
+                    parse=_capturer(call, parsed),
+                    cache_ttl=0,
+                    ctx=FetchContext(),
+                )
+            except DtkError as exc:
+                await session.commit()
+                if exc.code is ErrorCode.UPSTREAM_UNREACHABLE and attempt < 2:
+                    continue
+                scan = await channel_scans.locked(session, author)
+                if (
+                    scan.progress.get("token") == token
+                    and scan.progress.get("cursor") == data["cursor"]
+                ):
+                    scan.progress = {**data, "state": "paused", "error": exc.code.value}
+                    await session.commit()
+                return {"stopped": exc.code.value}
+            break
+        scan = await channel_scans.locked(session, author)
+        if scan.progress.get("token") != token or scan.progress.get("cursor") != data["cursor"]:
+            return {"stopped": "paused or superseded"}
+        if getattr(response, "guest_fallback", False):
+            # A guest may silently omit the newest videos even on page one.
+            scan.progress = {**data, "state": "paused", "error": "IDENTITY_LOGIN_REQUIRED"}
+        elif not parsed:
+            scan.progress = {**data, "state": "paused", "error": "NO_PAYLOAD"}
+        else:
+            written = await archive.record(
+                session, [parsed[-1]], store_raw=bool(config.get("archive.store_raw"))
+            )
+            scan.progress = channel_scans.advance(data, parsed[-1], written)
+        await session.commit()
+        if scan.progress["state"] != "running":
+            return {"stopped": scan.progress["state"], "pages": scan.progress["pages"]}
+    scan = await channel_scans.locked(session, author)
+    if scan.progress.get("token") == token and scan.progress["state"] == "running":
+        await channel_scans.schedule(session, scan, config)
+    return {"pages": scan.progress["pages"]}
 
 
 def _platform(params: Mapping[str, Any]) -> Platform:

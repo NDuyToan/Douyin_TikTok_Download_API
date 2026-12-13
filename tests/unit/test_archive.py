@@ -315,3 +315,24 @@ def test_an_empty_selection_matches_nothing_rather_than_everything() -> None:
     empty = archive._apply(select(ArchivedContent), archive.ArchiveFilter(keys=()))
     assert " IN " not in str(unrestricted.compile(dialect=dialect))
     assert " IN " in str(empty.compile(dialect=dialect))
+
+
+def test_research_counters_keep_real_zero_and_missing_distinct() -> None:
+    data = archive.content_row(
+        _content(stats=ContentStats(digg_count=0, collect_count=23)), now=NOW, store_raw=False
+    )
+    assert data["digg_count"] == 0
+    assert data["collect_count"] == 23
+    assert data["play_count"] is None
+
+
+@pytest.mark.parametrize("value", [None, 0, 9000000000])
+def test_rank_cursor_rejects_a_different_order(value: int | None) -> None:
+    row = ArchivedContent(platform="douyin", content_id="100", digg_count=value)
+    order = archive.ArchiveFilter(sort="digg_count")
+    cursor = archive._rank_cursor(row, order)
+    assert archive._after(cursor, order) is not False
+    assert (
+        archive._after(cursor, archive.ArchiveFilter(sort="digg_count", direction="asc")) is False
+    )
+    assert archive._after("not a cursor", order) is False

@@ -543,6 +543,12 @@ class ArchivedAuthor(Base):
         return _repr("ArchivedAuthor", platform=self.platform, uid=self.uid)
 
 
+class ChannelScan(Base):
+    __tablename__ = "channel_scans"
+    author_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    progress: Mapped[dict[str, Any]] = mapped_column(JSONB)
+
+
 class ArchivedContent(Base):
     """One post's current state, plus the classification derived on write.
 
@@ -559,6 +565,7 @@ class ArchivedContent(Base):
 
     __tablename__ = "archived_contents"
     __table_args__ = (
+        Index("ix_archive_likes", text("digg_count DESC NULLS LAST"), "platform", "content_id"),
         Index("ix_archived_contents_author", "platform", "author_uid"),
         Index("ix_archived_contents_last_seen", text("last_seen_at DESC")),
         Index("ix_archived_contents_created", text("platform_created_at DESC")),
@@ -574,6 +581,11 @@ class ArchivedContent(Base):
         ),
     )
 
+    digg_count: Mapped[int | None] = mapped_column(BigInteger, default=None)
+    comment_count: Mapped[int | None] = mapped_column(BigInteger, default=None)
+    share_count: Mapped[int | None] = mapped_column(BigInteger, default=None)
+    collect_count: Mapped[int | None] = mapped_column(BigInteger, default=None)
+    play_count: Mapped[int | None] = mapped_column(BigInteger, default=None)
     platform: Mapped[str] = mapped_column(Text, primary_key=True)
     content_id: Mapped[str] = mapped_column(Text, primary_key=True)
     kind: Mapped[str] = mapped_column(Text)
@@ -974,6 +986,7 @@ TABLE_NAMES: Final[tuple[str, ...]] = (
     "request_log",
     "identity_events",
     "content_snapshots",
+    "channel_scans",
     "archived_authors",
     "archived_contents",
     "media_downloads",
@@ -1006,6 +1019,7 @@ __all__ = [
     "TASK_STATE_VALUES",
     "ApiKey",
     "AuditLog",
+    "ChannelScan",
     "Collection",
     "CollectionItem",
     "ContentSnapshot",

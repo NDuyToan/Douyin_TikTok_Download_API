@@ -20,11 +20,13 @@ from __future__ import annotations
 import json
 import uuid
 from collections.abc import AsyncIterator
+from dataclasses import dataclass, replace
 from datetime import datetime
-from typing import Any, Final
+from typing import Annotated, Any, Final, Literal
 
 from fastapi import APIRouter, Depends, Path, Query, Request
 from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
 
 from dtk.api.deps import Principal, enforce_rate_limit
 from dtk.api.routes import operations
@@ -40,7 +42,7 @@ from dtk.api.routes.schemas import (
 )
 from dtk.api.routes.support import ok
 from dtk.core.db import session_scope
-from dtk.core.errors import DownloaderDown, NotConfigured, NotFound
+from dtk.core.errors import DownloaderDown, ForbiddenScope, NotConfigured, NotFound
 from dtk.core.logging import get_logger
 from dtk.core.types import (
     PLATFORM_READ_SCOPES,
@@ -49,9 +51,10 @@ from dtk.core.types import (
     DurationBucket,
     Platform,
     Scope,
+    UserRole,
 )
 from dtk.db.models import ArchivedContent
-from dtk.services import archive, collections, downloads, transcriptions
+from dtk.services import archive, channel_scans, collections, downloads, transcriptions
 
 log = get_logger(__name__)
 
@@ -77,7 +80,7 @@ SEARCH_QUERY = Query(
     description="Substring of the title or description. Matches in any script.",
 )
 CURSOR_QUERY = Query(
-    default=None, max_length=512, description="Cursor from the previous page; omit for the first."
+    default=None, max_length=32768, description="Cursor from the previous page; omit for the first."
 )
 LIMIT_QUERY = Query(default=None, ge=1, le=archive.MAX_PAGE, description="Rows per page.")
 STORED_QUERY = Query(
@@ -96,6 +99,78 @@ COLLECTION_QUERY = Query(
         "this one is not a property of the post: somebody put them in it."
     ),
 )
+
+
+@dataclass
+class ResearchQuery:
+    sort: Literal[
+        "seen",
+        "created",
+        "duration",
+        "kind",
+        "title",
+        "availability",
+        "author",
+        "digg_count",
+        "comment_count",
+        "share_count",
+        "collect_count",
+        "play_count",
+    ] = Query("seen", description="Global sort key.")
+    direction: Literal["asc", "desc"] = Query("desc", description="Sort direction.")
+    author_name: str | None = Query(
+        None, max_length=128, description="Match part of the author nickname."
+    )
+    published_from: Annotated[
+        datetime | None, Query(description="Published at or after this timestamp.")
+    ] = None
+    published_until: Annotated[
+        datetime | None, Query(description="Published before this timestamp.")
+    ] = None
+    min_digg_count: int | None = Query(
+        None, ge=0, le=9223372036854775807, description="Likes (minimum)."
+    )
+    min_comment_count: int | None = Query(
+        None, ge=0, le=9223372036854775807, description="Comments (minimum)."
+    )
+    min_share_count: int | None = Query(
+        None, ge=0, le=9223372036854775807, description="Shares (minimum)."
+    )
+    min_collect_count: int | None = Query(
+        None, ge=0, le=9223372036854775807, description="Saves (minimum)."
+    )
+    min_play_count: int | None = Query(
+        None, ge=0, le=9223372036854775807, description="Views (minimum)."
+    )
+    max_digg_count: int | None = Query(
+        None, ge=0, le=9223372036854775807, description="Likes (maximum)."
+    )
+    max_comment_count: int | None = Query(
+        None, ge=0, le=9223372036854775807, description="Comments (maximum)."
+    )
+    max_share_count: int | None = Query(
+        None, ge=0, le=9223372036854775807, description="Shares (maximum)."
+    )
+    max_collect_count: int | None = Query(
+        None, ge=0, le=9223372036854775807, description="Saves (maximum)."
+    )
+    max_play_count: int | None = Query(
+        None, ge=0, le=9223372036854775807, description="Views (maximum)."
+    )
+
+    def apply(self, spec: archive.ArchiveFilter) -> archive.ArchiveFilter:
+        return replace(
+            spec,
+            sort=self.sort,
+            direction=self.direction,
+            author_name=self.author_name,
+            published_from=self.published_from,
+            published_until=self.published_until,
+            bounds=tuple(
+                (name, getattr(self, "min_" + name), getattr(self, "max_" + name))
+                for name in archive.METRICS
+            ),
+        )
 
 
 def _filter(
@@ -145,6 +220,7 @@ def _row(
         "platform": content.platform,
         "content_id": content.content_id,
         "kind": content.kind,
+        "stats": {name: getattr(content, name) for name in archive.METRICS},
         "web_url": content.web_url,
         "title": content.title,
         "description": content.description,
@@ -187,8 +263,10 @@ async def list_archive(
     q: str | None = SEARCH_QUERY,
     collection: uuid.UUID | None = COLLECTION_QUERY,
     stored: bool | None = STORED_QUERY,
+    research: ResearchQuery = Depends(),
     cursor: str | None = CURSOR_QUERY,
     limit: int | None = LIMIT_QUERY,
+    keys_only: bool = Query(False, description="Return only platform and post IDs for selection."),
     principal: Principal = Depends(enforce_rate_limit),
 ) -> Any:
     """One page of what this instance has collected, newest sighting first.
@@ -228,13 +306,20 @@ async def list_archive(
         collection_id=collection,
         stored=stored,
     )
+    spec = research.apply(spec)
     rows, next_cursor = await archive.search(
-        request.state.db, spec, limit=limit or archive.DEFAULT_PAGE, cursor=cursor
+        request.state.db,
+        spec,
+        limit=limit or archive.DEFAULT_PAGE,
+        cursor=cursor,
+        keys_only=keys_only,
     )
     return ok(
         request,
         {
-            "items": await _described(request, principal, rows),
+            "items": [{"platform": r.platform, "content_id": r.content_id} for r in rows]
+            if keys_only
+            else await _described(request, principal, rows),
             "cursor": next_cursor,
             "has_more": bool(next_cursor),
         },
@@ -288,6 +373,43 @@ async def _described(
     return described
 
 
+class ScanCommand(BaseModel):
+    author_id: str = Field(
+        pattern=r"^MS4wLjABAAAA[\w-]+$", max_length=128, description="Douyin sec_user_id."
+    )
+    action: Literal["full", "update", "pause", "resume"] = Field(description="Collection action.")
+
+
+@router.get(
+    "/channel", summary="Douyin collection progress", openapi_extra={I18N_KEY: "channel_progress"}
+)
+async def channel_progress(
+    request: Request,
+    author_id: str = Query(max_length=128, description="Douyin sec_user_id."),
+    principal: Principal = Depends(enforce_rate_limit),
+) -> Any:
+    """Read the latest saved checkpoint for an author."""
+    principal.require(Scope.ARCHIVE_READ)
+    return ok(request, await channel_scans.status(request.state.db, author_id))
+
+
+@router.post(
+    "/channel", summary="Control a Douyin channel scan", openapi_extra={I18N_KEY: "channel_control"}
+)
+async def channel_control(
+    request: Request, body: ScanCommand, principal: Principal = Depends(enforce_rate_limit)
+) -> Any:
+    """Start, pause, resume or update a channel scan as an operator."""
+    if principal.scoped or principal.role not in (UserRole.ADMIN, UserRole.OPERATOR):
+        raise ForbiddenScope("Channel scans require an operator console session")
+    config = request.app.state.config
+    if body.action != "pause" and not config.get("archive.enabled"):
+        raise NotConfigured("Enable archive.enabled before collecting")
+    return ok(
+        request, await channel_scans.control(request.state.db, body.author_id, body.action, config)
+    )
+
+
 @router.get("/stats", summary="Archive totals", openapi_extra={I18N_KEY: "archive_stats"})
 async def archive_stats(
     request: Request,
@@ -328,6 +450,7 @@ async def export_archive(
     q: str | None = SEARCH_QUERY,
     collection: uuid.UUID | None = COLLECTION_QUERY,
     stored: bool | None = STORED_QUERY,
+    research: ResearchQuery = Depends(),
     principal: Principal = Depends(enforce_rate_limit),
 ) -> StreamingResponse:
     """Stream every matching post as newline-delimited JSON.
@@ -363,7 +486,7 @@ async def export_archive(
         collection_id=collection,
         stored=stored,
     )
-    return _export(spec)
+    return _export(research.apply(spec))
 
 
 @router.post(
@@ -413,7 +536,7 @@ def _export(spec: archive.ArchiveFilter) -> StreamingResponse:
         async with session_scope() as session:
             while sent < EXPORT_LIMIT:
                 rows, cursor = await archive.search(
-                    session, spec, limit=archive.MAX_PAGE, cursor=cursor
+                    session, spec, limit=archive.MAX_PAGE, cursor=cursor, include_media=False
                 )
                 if not rows:
                     break

@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import json
 import unicodedata
 import uuid
 from collections.abc import Iterable, Sequence
@@ -39,6 +40,7 @@ from typing import Any, Final
 from sqlalchemy import delete, func, literal, or_, select, tuple_, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import defer, load_only
 
 from dtk.core.logging import get_logger
 from dtk.db.base import affected
@@ -180,6 +182,7 @@ def content_row(content: Content, *, now: datetime, store_raw: bool) -> dict[str
         "platform": content.platform.value,
         "content_id": content.content_id,
         "kind": content.kind.value,
+        **content.stats.model_dump(),
         "web_url": content.web_url,
         "title": content.title or "",
         "description": content.description or "",
@@ -369,6 +372,13 @@ class ArchiveFilter:
     #: restriction; an empty tuple matches nothing.
     keys: tuple[tuple[str, str], ...] | None = None
 
+    sort: str = "seen"
+    direction: str = "desc"
+    author_name: str | None = None
+    published_from: datetime | None = None
+    published_until: datetime | None = None
+    bounds: tuple[tuple[str, int | None, int | None], ...] = ()
+
 
 def _cursor_encode(row: ArchivedContent) -> str:
     """Keyset cursor: the sort key of the last row handed out.
@@ -436,6 +446,21 @@ def _search_clause(term: str) -> Any:
 
 
 def _apply(statement: Any, spec: ArchiveFilter) -> Any:
+    if spec.author_name:
+        statement = statement.where(
+            ArchivedContent.author_nickname.ilike(
+                f"%{escape_like(spec.author_name)}%", escape=LIKE_ESCAPE
+            )
+        )
+    if spec.published_from:
+        statement = statement.where(ArchivedContent.platform_created_at >= spec.published_from)
+    if spec.published_until:
+        statement = statement.where(ArchivedContent.platform_created_at < spec.published_until)
+    for name, low, high in spec.bounds:
+        if low is not None:
+            statement = statement.where(SORTS[name] >= low)
+        if high is not None:
+            statement = statement.where(SORTS[name] <= high)
     if spec.platform:
         statement = statement.where(ArchivedContent.platform == spec.platform)
     if spec.author_uid:
@@ -499,12 +524,66 @@ def _stored_clause() -> Any:
     )
 
 
+METRICS: Final = ("digg_count", "comment_count", "share_count", "collect_count", "play_count")
+SORTS: Final[dict[str, Any]] = {
+    **{name: getattr(ArchivedContent, name) for name in METRICS},
+    "created": ArchivedContent.platform_created_at,
+    "seen": ArchivedContent.last_seen_at,
+    "duration": ArchivedContent.duration_ms,
+    "title": ArchivedContent.title,
+    "kind": ArchivedContent.kind,
+    "availability": ArchivedContent.availability,
+    "author": ArchivedContent.author_nickname,
+}
+
+
+def _rank_cursor(row: ArchivedContent, spec: ArchiveFilter) -> str:
+    value = getattr(row, SORTS[spec.sort].key)
+    raw = json.dumps(
+        [spec.sort, spec.direction, value, row.platform, row.content_id],
+        default=str,
+        ensure_ascii=False,
+    )
+    return base64.urlsafe_b64encode(raw.encode()).decode()
+
+
+def _after(cursor: str, spec: ArchiveFilter) -> Any:
+    """NULLs are last in both directions. Ties always advance by the primary key."""
+    column = SORTS[spec.sort]
+    try:
+        name, direction, value, platform, cid = json.loads(base64.urlsafe_b64decode(cursor))
+        if (
+            (name, direction) != (spec.sort, spec.direction)
+            or not isinstance(platform, str)
+            or not isinstance(cid, str)
+        ):
+            return False
+        tie = tuple_(ArchivedContent.platform, ArchivedContent.content_id) > tuple_(platform, cid)
+        if value is None:
+            return column.is_(None) & tie
+        if name in ("created", "seen"):
+            value = datetime.fromisoformat(value)
+            if value.tzinfo is None:
+                return False
+        elif name in METRICS or name == "duration":
+            if type(value) is not int or not -(2**63) <= value < 2**63:
+                return False
+        elif not isinstance(value, str):
+            return False
+        beyond = column > value if direction == "asc" else column < value
+        return or_(beyond, column.is_(None), (column == value) & tie)
+    except (ValueError, TypeError, binascii.Error):
+        return False
+
+
 async def search(
     session: AsyncSession,
     spec: ArchiveFilter,
     *,
     limit: int = DEFAULT_PAGE,
     cursor: str | None = None,
+    keys_only: bool = False,
+    include_media: bool = True,
 ) -> tuple[list[ArchivedContent], str | None]:
     """One page of the archive, newest sighting first.
 
@@ -514,6 +593,25 @@ async def search(
     """
     size = max(1, min(limit, MAX_PAGE))
     statement = _apply(select(ArchivedContent), spec)
+
+    if keys_only:
+        statement = statement.options(
+            load_only(ArchivedContent.platform, ArchivedContent.content_id, SORTS[spec.sort])
+        )
+    else:
+        statement = statement.options(defer(ArchivedContent.raw))
+        if not include_media:
+            statement = statement.options(defer(ArchivedContent.media))
+    if spec.sort != "seen" or spec.direction != "desc":
+        column = SORTS[spec.sort]
+        order = column.asc() if spec.direction == "asc" else column.desc()
+        if cursor:
+            statement = statement.where(_after(cursor, spec))
+        statement = statement.order_by(
+            order.nulls_last(), ArchivedContent.platform, ArchivedContent.content_id
+        ).limit(size + 1)
+        ranked = list((await session.scalars(statement)).all())
+        return ranked[:size], _rank_cursor(ranked[size - 1], spec) if len(ranked) > size else None
 
     if cursor:
         decoded = _cursor_decode(cursor)

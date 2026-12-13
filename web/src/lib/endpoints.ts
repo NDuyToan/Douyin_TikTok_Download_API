@@ -80,6 +80,7 @@ export const paths = {
     post: (platform: string, contentId: string) =>
       `${API_V1}/archive/${encodeURIComponent(platform)}/${encodeURIComponent(contentId)}`,
     recheck: `${API_V1}/archive/recheck`,
+    channel: `${API_V1}/archive/channel`,
     backfill: `${API_V1}/archive/backfill`,
     /** Removes the archive rows and, unless told otherwise, the stored files. */
     delete: `${API_V1}/archive/delete`,
