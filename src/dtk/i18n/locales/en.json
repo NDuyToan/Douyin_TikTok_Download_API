@@ -250,7 +250,7 @@
       },
       "archive_list": {
         "summary": "Search the archive",
-        "description": "One page of what this instance has already collected, newest sighting first. Answers from local storage - no identity is spent, nothing is fetched, and a post that has since been deleted is still here with its availability saying so. Filters combine; paging is by cursor."
+        "description": "One page of what this instance has already collected, newest sighting first. Answers from local storage - no identity is spent, nothing is fetched, and a post that has since been deleted is still here with its availability saying so. Filters combine. Use a cursor or a page number."
       },
       "archive_recheck": {
         "summary": "Re-check what still exists",
@@ -792,6 +792,7 @@
       "serves": "Only identities rotation may hand out for this endpoint, such as `douyin.author_posts`: those in ordinary rotation and those limited to a list that names it. Reserved identities never match, and guests do not where the endpoint needs a login from its first page.",
       "ready": "Only identities the scheduler would hand out now: active, or degraded as a fallback. With `serves`, the identities the coverage card counts as able to serve that endpoint.",
       "author_id": "Douyin sec_user_id.",
+      "page": "Page number starting at 1. Omit cursor to use this mode and receive the filtered total.",
       "keys_only": "Return only platform and post IDs for selection.",
       "author_name": "Match part of the author nickname.",
       "published_from": "Published at or after this timestamp.",
