@@ -81,6 +81,15 @@ SELECT to_jsonb(a)-ARRAY['digg_count','play_count','comment_count','share_count'
 FROM archived_contents a ORDER BY platform,content_id;
 SQL
 }
+# Materialize both continuous aggregates before the PG17 custom dump.
+sql <<'SQL'
+INSERT INTO identity_events(ts,identity_id,event) SELECT now(),id,'fixture' FROM identities;
+INSERT INTO request_log(ts,request_id,platform,endpoint,identity_id,outcome,duration_ms)
+SELECT now()-interval '2 hours',gen_random_uuid(),'douyin','fixture',id,x,100
+FROM identities CROSS JOIN (VALUES ('ok'),('risk_control')) AS outcomes(x);
+CALL refresh_continuous_aggregate('identity_health_5m',NULL,NULL);
+CALL refresh_continuous_aggregate('endpoint_identity_health_5m',NULL,NULL);
+SQL
 before=$(fingerprint)
 python3 scripts/ci-release-drill.py upgrade
 test "$(sql -c 'SELECT version_num FROM alembic_version')" = 0018
@@ -108,4 +117,7 @@ async def check():
     await client.aclose()
 asyncio.run(check())
 PY
+python3 scripts/ci-release-drill.py offline
+test "$(sql -c 'SELECT version_num FROM alembic_version')" = 0018
+test "$before" = "$(fingerprint)"
 python3 scripts/ci-release-drill.py rollback

@@ -77,3 +77,10 @@ downloads
 # own, so shipping the developer's copy into the context only makes it 9 MB
 # slower to send.
 docker/downloader/downloader
+
+# Local PostgreSQL backups must stay outside Git and build contexts.
+**/*.dump
+**/*.backup
+**/*.sql.gz
+**/release-backups/
+**/backups/

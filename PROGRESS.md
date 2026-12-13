@@ -37,3 +37,7 @@ Ngày 13/12/2026 · Nhánh `codex/douyin-research` · Migration `0017 → 0018`.
 - Runner đầu tiên đã xác nhận migration 0017 → 0018 với TimescaleDB trên PostgreSQL 17, Redis, API, worker, Go Downloader và frontend đã đóng gói. Bản tiếp theo bổ sung diễn tập backup và khôi phục trên runner. Xem kết quả chính xác theo SHA tại [Actions](https://github.com/NDuyToan/Douyin_TikTok_Download_API/actions).
 - Script scripts/vps-release.py dùng đúng project dtk, chạy thủ công theo DEPLOY_VPS.md. Không có secrets VPS trong CI.
 - Chưa kiểm thử Douyin bằng tài khoản thật, tải CDN thật hoặc xác minh file storage và ACL trên VPS. Không triển khai khi chưa có xác nhận.
+
+## Thử phục hồi độc lập PG17
+
+CI tạo dữ liệu giả lập cho ba hypertable và materialize hai continuous aggregate, sao lưu bằng pg_dump -Fc ở 0017 rồi chạy migration 0018. Script scripts/test-restore.py phục hồi bản 0017 vào container và volume tách biệt. CI kiểm tra dữ liệu đã materialize, đối chiếu nguồn vẫn ở 0018 rồi diễn tập rollback. Kết quả theo từng commit nằm trong job Image build. Bản backup thực tế chỉ được kiểm thử trên VPS khi chủ máy cho phép theo mục 5 của DEPLOY_VPS.md.

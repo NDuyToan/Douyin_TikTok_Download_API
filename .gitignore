@@ -75,3 +75,10 @@ dist/
 # nothing and would be wrong for every architecture but the one that made it.
 /docker/downloader/downloader
 /Depoly_SSH/
+
+# Local PostgreSQL backups must stay outside Git and build contexts.
+**/*.dump
+**/*.backup
+**/*.sql.gz
+**/release-backups/
+**/backups/

@@ -62,3 +62,30 @@ python3 "$TOOL" check
 ```
 
 Không xóa volume, không dọn hàng loạt image, không xóa tag rollback, không chạy lại installer. Không bật browser-rpc hoặc transcriber. Thư mục video-automation không nằm trong phạm vi script.
+
+## 5. Thử phục hồi độc lập trước khi nâng cấp
+
+Dùng bản dump đầy đủ do chính bạn tạo bằng pg_dump -Fc cho database dtk. Cảnh báo vòng khóa ngoại continuous_agg cần được đánh giá bằng restore đầy đủ. pg_restore -l chỉ liệt kê mục lục. Không dùng data-only, không bỏ qua lỗi hay vô hiệu hóa trigger. Tham khảo [TimescaleDB](https://www.tigerdata.com/docs/deploy/self-hosted/backup-and-restore/logical-backup) và [PostgreSQL 17](https://www.postgresql.org/docs/17/app-pgrestore.html).
+
+Chỉ thực hiện trên VPS sau khi được phép. Chạy bằng ndtoan trong phiên đã đặt SHA như phần 1. Giữ dump ngoài kho mã nguồn. Không gửi dump đi đâu. Chọn lúc máy ít tải vì Docker vẫn chia sẻ CPU, RAM và đĩa với dịch vụ đang chạy.
+
+```bash
+cd /home/ndtoan/douyin-studio
+umask 077
+[[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || exit 1
+TEST="$PWD/test-restore-$SHA.py"
+curl --proto '=https' -fsSL "https://raw.githubusercontent.com/NDuyToan/Douyin_TikTok_Download_API/$SHA/scripts/test-restore.py" -o "$TEST"
+read -rp 'Đường dẫn tuyệt đối tới file pg_dump -Fc của schema 0017: ' DUMP
+python3 "$TEST" "$DUMP" --revision 0017
+```
+
+- Script chỉ đọc ID image từ container postgres của project dtk. Không dùng Compose, không đọc .env và không kết nối DB gốc. Chỉ truyền dump qua stdin đến một container mới, không gắn thư mục host, không mở mạng hoặc cổng. Xác thực trust chỉ dùng trong container thử với PostgreSQL tắt TCP. Giới hạn 0,75 CPU và 768 MiB RAM, không cho dùng swap. Không chạy API, worker, migration hoặc gọi Douyin.
+- Cần trên 5 GiB cộng 5 lần kích thước dump còn trống trên phân vùng gốc. Đây là ước tính cho VPS dùng Docker trên cùng ổ. Trong khi restore, script kiểm tra dung lượng định kỳ và dừng khi còn dưới 4 GiB hoặc quá một giờ. Đảm bảo image nguồn khớp bản PG17 và TimescaleDB tại thời điểm dump. Nếu đã thay phiên bản extension, dừng để kiểm tra trước.
+- Chạy pg_restore --list, tạo extension, timescaledb_pre_restore, pg_restore --exit-on-error một luồng, timescaledb_post_restore. Kiểm tra chế độ restore đã tắt, schema, ba hypertable, truy vấn hai continuous aggregate và view tổng hợp, khóa ngoại public, admin, sự tồn tại của cookie mã hóa và UA, giới hạn 15 GiB. Không giải mã cookie hoặc so sánh dữ liệu với production. Nếu kiểm tra thất bại, không tiếp tục nâng cấp. Các thông báo lỗi chi tiết từ PostgreSQL bị ẩn để tránh lộ nội dung hàng dữ liệu.
+- Chỉ coi là đạt khi có dòng “DTK checks passed”, tiếp đến “Temporary resources removed” và mã thoát 0. Có thể dùng --revision 0018 với bản sao tạo sau nâng cấp. Việc thử này không thay thế backup mới ngay trước migration.
+- Tên container và volume được in ngay đầu dưới dạng dtk-test-<mã ngẫu nhiên>. Script dọn theo nhãn kể cả khi gặp lỗi. Nếu mất điện hoặc bị kill đột ngột, kiểm tra bằng hai lệnh dưới, chỉ xử lý riêng đối tượng có tên và nhãn trùng ID vừa in. Không xóa tài nguyên của project dtk.
+
+```bash
+docker ps -a --filter label=dtk.restore-test
+docker volume ls --filter label=dtk.restore-test
+```

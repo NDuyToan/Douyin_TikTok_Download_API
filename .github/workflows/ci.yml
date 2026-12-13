@@ -150,7 +150,7 @@ jobs:
           ref: f8333fe68d088d99df334adf1153df94c632d892
           path: .ci-base
           persist-credentials: false
-      - name: Exercise packaged migration, API, console, worker, TimescaleDB, Redis and Go downloader
+      - name: Exercise isolated PG17 restore, migration, rollback, console, API, worker, Redis and Go downloader
         if: github.ref == 'refs/heads/codex/douyin-research'
         env:
           CI_RUNNER_KIND: ${{ runner.environment }}
