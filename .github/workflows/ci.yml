@@ -2,11 +2,14 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, codex/douyin-research]
   pull_request:
     # v4 too: the old code lives on that branch now and still takes pull
     # requests, so a change proposed against it should still be checked.
     branches: [main, v4]
+
+permissions:
+  contents: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -135,7 +138,54 @@ jobs:
           docker compose -f docker/compose.yml config -q
           docker compose -f docker/compose.test.yml config -q
       - name: Build (no push)
-        run: docker build -f docker/Dockerfile -t dtk:ci .
+        run: |
+          docker build --platform linux/amd64 -f docker/Dockerfile -t dtk-research:ci \
+            --label org.opencontainers.image.source="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label org.opencontainers.image.revision="$GITHUB_SHA" .
+          test "$(docker inspect -f '{{.Os}}/{{.Architecture}}' dtk-research:ci)" = linux/amd64
+      - name: Exercise packaged migration, API, console, worker, TimescaleDB, Redis and Go downloader
+        if: github.ref == 'refs/heads/codex/douyin-research'
+        env:
+          CI_RUNNER_KIND: ${{ runner.environment }}
+        run: bash scripts/ci-research.sh
+      - name: Save tested image
+        if: github.ref == 'refs/heads/codex/douyin-research'
+        run: docker save dtk-research:ci | gzip -1 > "$RUNNER_TEMP/research.tar.gz"
+      - uses: actions/upload-artifact@v7
+        if: github.ref == 'refs/heads/codex/douyin-research'
+        with:
+          name: tested-amd64
+          path: ${{ runner.temp }}/research.tar.gz
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+
+  ghcr:
+    name: Publish tested AMD64 image
+    if: github.event_name == 'push' && github.repository == 'NDuyToan/Douyin_TikTok_Download_API' && github.ref == 'refs/heads/codex/douyin-research'
+    needs: [static, unit, console, integration, image]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: tested-amd64
+      - name: Verify the artifact and push only the full SHA tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          docker load -i research.tar.gz
+          test "$(docker image inspect -f '{{.Os}}/{{.Architecture}}' dtk-research:ci)" = linux/amd64
+          test "$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' dtk-research:ci)" = "$GITHUB_SHA"
+          tag="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/dtk-research:sha-$GITHUB_SHA"
+          docker tag dtk-research:ci "$tag"
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          trap 'docker logout ghcr.io' EXIT
+          docker push "$tag"
+          echo "Published \`$tag\`" >> "$GITHUB_STEP_SUMMARY"
 
   # Contract tests deliberately do NOT gate merges. They hit the live platform,
   # so they fail on platform hiccups, proxy trouble and an empty identity pool.
