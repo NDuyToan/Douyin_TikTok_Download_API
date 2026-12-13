@@ -21,7 +21,9 @@ python3 "$TOOL" check
 
 Script dùng project `dtk`, thư mục `/home/ndtoan/douyin-studio/Douyin_TikTok_Download_API`, cả `docker/compose.yml` và `docker/compose.storage.yml`, profile downloader. Kiểm tra API chỉ bind 127.0.0.1:8000, mount downloads tại /var/lib/dtk/media (API đọc, downloader ghi), Redis 128 MiB, pool 3 + 2, downloader 1 × 2, database dtk, admin, cookie Douyin giải mã được, User Agent, không có proxy gắn với identity kiểm tra, media 15 GiB và 512 MiB/file. Không xác thực cookie với Douyin. Không in giá trị bí mật. Nếu thông số khác, kiểm tra lại cách khởi chạy hiện tại trước khi tiếp tục. Không chỉnh .env để vượt kiểm tra.
 
-## 2. Nâng cấp
+## 2. Nâng cấp lên Following
+
+Nếu check báo DB 0018, dùng **upgrade** cho lần đầu lên 0019. Bản 0017 cũng có thể nâng trực tiếp. Chỉ dùng script và backup cùng phiên bản phát hành để rollback. Migration 0019 thêm category và feed_checkpoint vào watchlist cùng bảng following_reads. Không tự đưa tác giả trong Library vào lịch theo dõi.
 
 ```bash
 python3 "$TOOL" upgrade "$SHA"
@@ -30,8 +32,8 @@ python3 "$TOOL" upgrade "$SHA"
 - Pull trước khi dừng dịch vụ, kiểm tra kiến trúc, nhãn commit và khoảng trống ít nhất ba lần dung lượng DB cộng 4 GiB. Nếu GHCR trả 401/403, dừng và kiểm tra quyền đọc package. Gói public không cần token VPS.
 - Lưu ID release theo UTC. Giữ image cũ bằng tag cục bộ. Chỉ dừng api và worker. Yêu cầu queue SQL và Redis trống. Backup nằm trong `/home/ndtoan/douyin-studio/release-backups/<ID>`, quyền riêng của ndtoan. Có .env, docker/.env nếu tồn tại, hai Compose, ACL thư mục, thông tin đối chiếu, pg_dump custom và checksum SHA-256. Xác minh bằng pg_restore đọc danh mục và giải nén toàn bộ. Không đưa bản sao này lên Git hoặc gửi log cấu hình. Nên giữ thêm bản sao mã hóa ngoài VPS.
 - Không sao chép hoặc xóa video. Script không thay đổi mount. Chính sách dọn media khi vượt ngưỡng vẫn áp dụng khi worker hoạt động.
-- Chạy migrate 0017 → 0018, kiểm tra tài khoản, cookie, UA, settings, số bài và bản ghi tải trước khi khởi động lại. Kiểm tra image và health sau khởi động. Nếu lỗi, script cố chạy lại ứng dụng cũ khi queue và schema cho phép. Schema 0018 chỉ thêm bảng/cột/index, ứng dụng cũ có thể chạy trong lúc chờ quyết định phục hồi DB. Không tự ghi đè DB từ bản sao lưu.
-- Trước khi mở lại truy cập, đăng nhập tài khoản cũ, xác nhận Library có dữ liệu, thử lọc và kiểm tra Downloads. Khi đã hoạt động lại, không dùng lệnh upgrade 0017 lần thứ hai. Đây là bản nâng cấp một lần từ 5.2.0.
+- Chạy migrate 0017 → 0018 → 0019 hoặc 0018 → 0019, kiểm tra tài khoản, cookie, UA, settings, số bài và bản ghi tải trước khi khởi động lại. Kiểm tra image và health sau khởi động. Nếu lỗi, script cố chạy lại ứng dụng cũ khi queue và schema cho phép. Schema 0019 chỉ thêm bảng/cột/index, ứng dụng cũ có thể chạy trong lúc chờ quyết định phục hồi DB. Không tự ghi đè DB từ bản sao lưu.
+- Trước khi mở lại truy cập, đăng nhập tài khoản cũ, xác nhận Library có dữ liệu, thử lọc và kiểm tra Downloads. Kiểm tra DB 0019, Following, danh sách kênh cũ và tiến trình quét đã tạm dừng. Chỉ thêm kênh khi sẵn sàng cho worker chạy.
 
 ## 3. Xác nhận bản sao hoặc rollback
 
@@ -42,7 +44,7 @@ read -rp 'Release ID: ' ID
 python3 "$TOOL" verify "$ID"
 ```
 
-**Chỉ khi cần phục hồi cả DB và ứng dụng, sau khi xác nhận riêng.** Dữ liệu phát sinh sau backup sẽ nằm ở DB được giữ lại và không hiện trong DB khôi phục. Ngừng truy cập, chờ queue trống. Nếu .env hoặc Compose đã thay đổi ngoài script, đối chiếu và khôi phục đúng bản trong thư mục backup trước. Không tạo secret mới. Nếu schema vẫn là 0017 thì chưa cần khôi phục DB từ dump.
+**Chỉ khi cần phục hồi cả DB và ứng dụng, sau khi xác nhận riêng.** Dữ liệu phát sinh sau backup sẽ nằm ở DB được giữ lại và không hiện trong DB khôi phục. Ngừng truy cập, chờ queue trống. Nếu .env hoặc Compose đã thay đổi ngoài script, đối chiếu và khôi phục đúng bản trong thư mục backup trước. Không tạo secret mới. Nếu schema vẫn là phiên bản trước nâng cấp thì chưa cần khôi phục DB từ dump.
 
 ```bash
 python3 "$TOOL" rollback "$ID" --restore-database
@@ -82,7 +84,7 @@ python3 "$TEST" "$DUMP" --revision 0017
 - Script chỉ đọc ID image từ container postgres của project dtk. Không dùng Compose, không đọc .env và không kết nối DB gốc. Chỉ truyền dump qua stdin đến một container mới, không gắn thư mục host, không mở mạng hoặc cổng. Xác thực trust chỉ dùng trong container thử với PostgreSQL tắt TCP. Giới hạn 0,75 CPU và 768 MiB RAM, không cho dùng swap. Không chạy API, worker, migration hoặc gọi Douyin.
 - Cần trên 5 GiB cộng 5 lần kích thước dump còn trống trên phân vùng gốc. Đây là ước tính cho VPS dùng Docker trên cùng ổ. Trong khi restore, script kiểm tra dung lượng định kỳ và dừng khi còn dưới 4 GiB hoặc quá một giờ. Đảm bảo image nguồn khớp bản PG17 và TimescaleDB tại thời điểm dump. Nếu đã thay phiên bản extension, dừng để kiểm tra trước.
 - Chạy pg_restore --list, tạo extension, timescaledb_pre_restore, pg_restore --exit-on-error một luồng, timescaledb_post_restore. Kiểm tra chế độ restore đã tắt, schema, ba hypertable, truy vấn hai continuous aggregate và view tổng hợp, khóa ngoại public, admin, sự tồn tại của cookie mã hóa và UA, giới hạn 15 GiB. Không giải mã cookie hoặc so sánh dữ liệu với production. Nếu kiểm tra thất bại, không tiếp tục nâng cấp. Các thông báo lỗi chi tiết từ PostgreSQL bị ẩn để tránh lộ nội dung hàng dữ liệu.
-- Chỉ coi là đạt khi có dòng “DTK checks passed”, tiếp đến “Temporary resources removed” và mã thoát 0. Có thể dùng --revision 0018 với bản sao tạo sau nâng cấp. Việc thử này không thay thế backup mới ngay trước migration.
+- Chỉ coi là đạt khi có dòng “DTK checks passed”, tiếp đến “Temporary resources removed” và mã thoát 0. Có thể dùng --revision 0018 hoặc --revision 0019 đúng theo schema khi tạo bản sao. Việc thử này không thay thế backup mới ngay trước migration.
 - Tên container và volume được in ngay đầu dưới dạng dtk-test-<mã ngẫu nhiên>. Script dọn theo nhãn kể cả khi gặp lỗi. Nếu mất điện hoặc bị kill đột ngột, kiểm tra bằng hai lệnh dưới, chỉ xử lý riêng đối tượng có tên và nhãn trùng ID vừa in. Không xóa tài nguyên của project dtk.
 
 ```bash
@@ -90,7 +92,7 @@ docker ps -a --filter label=dtk.restore-test
 docker volume ls --filter label=dtk.restore-test
 ```
 
-## 6. Cập nhật ứng dụng khi DB đã ở 0018
+## 6. Cập nhật ứng dụng khi DB đã ở 0019
 
 Với bản thay đổi Library, tải script theo SHA mới như mục 1, kiểm tra release hiện tại và chờ hàng đợi trống. Chỉ dùng sau khi xác nhận cập nhật. Lệnh sau kiểm tra schema của cả image và database, giữ tag cũ, sao lưu, thay API và worker, bỏ qua migration và kiểm tra lại health.
 
@@ -98,7 +100,7 @@ Với bản thay đổi Library, tải script theo SHA mới như mục 1, kiể
 python3 "$TOOL" update "$SHA"
 ```
 
-Giữ lại ID mới và dùng next.yml của ID này trong mục 4. Muốn quay lại ứng dụng ngay trước lần update, kiểm tra queue trống và chọn đúng ID của lần update 0018. Dùng previous.yml của ID đó với lệnh sau. Không dùng rollback database 0017 cho lần cập nhật này.
+Giữ lại ID mới và dùng next.yml của ID này trong mục 4. Muốn quay lại ứng dụng ngay trước lần update, kiểm tra queue trống và chọn đúng ID của lần update 0019. Dùng previous.yml của ID đó với lệnh sau. Không dùng rollback database cho lần cập nhật này.
 
 ```bash
 cd /home/ndtoan/douyin-studio/Douyin_TikTok_Download_API

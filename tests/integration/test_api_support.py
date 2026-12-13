@@ -53,6 +53,7 @@ API_TEST_REDIS_DB = 9
 TABLES = (
     "collection_items",
     "collections",
+    "following_reads",
     "watchlist",
     "transcriptions",
     "media_downloads",

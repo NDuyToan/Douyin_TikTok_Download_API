@@ -843,8 +843,25 @@ class WatchCreate(Body):
         ),
     )
 
+    category: str | None = Field(None, max_length=64, description="Category for this channel.")
+
+
+class ReadFollowing(Body):
+    author_id: str | None = Field(
+        None, min_length=1, max_length=128, description="Limit to one watched author."
+    )
+    category: str | None = Field(
+        None, min_length=1, max_length=64, description="Limit to one category."
+    )
+    content_id: str | None = Field(
+        None, min_length=1, max_length=128, description="Limit to one video."
+    )
+    all_unread: bool = Field(False, description="Explicitly mark all matching videos read.")
+
 
 class WatchUpdate(Body):
+    category: str | None = Field(None, max_length=64, description="Change or clear the category.")
+    refresh: bool = Field(False, description="Request a check on the next worker tick.")
     interval_seconds: int | None = Field(
         default=None, ge=1, description="Change how often it runs. Same floor as on create."
     )

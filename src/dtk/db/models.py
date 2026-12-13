@@ -42,7 +42,7 @@ from sqlalchemy import (
     text,
 )
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, query_expression
 
 from dtk.core.db import Base
 from dtk.core.types import IdentitySource, IdentityState, Platform, TaskState, UserRole
@@ -564,6 +564,7 @@ class ArchivedContent(Base):
     """
 
     __tablename__ = "archived_contents"
+    growth: Mapped[int | None] = query_expression()
     __table_args__ = (
         Index("ix_archive_likes", text("digg_count DESC NULLS LAST"), "platform", "content_id"),
         Index("ix_archived_contents_author", "platform", "author_uid"),
@@ -794,6 +795,22 @@ class Transcription(Base):
         return _repr("Transcription", id=self.id, state=self.state, download_id=self.download_id)
 
 
+class FollowingRead(Base):
+    __tablename__ = "following_reads"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["platform", "content_id"],
+            ["archived_contents.platform", "archived_contents.content_id"],
+            ondelete="CASCADE",
+        ),
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    platform: Mapped[str] = mapped_column(Text, primary_key=True)
+    content_id: Mapped[str] = mapped_column(Text, primary_key=True)
+
+
 class WatchlistEntry(Base):
     """One author or post this instance re-collects on a schedule.
 
@@ -830,6 +847,10 @@ class WatchlistEntry(Base):
     #: What to call it in the console. Filled from the first successful run, so
     #: an operator who pasted an id still sees a nickname afterwards.
     label: Mapped[str | None] = mapped_column(Text, nullable=True, default=None)
+    category: Mapped[str | None] = mapped_column(Text, default=None)
+    feed_checkpoint: Mapped[dict[str, Any] | None] = mapped_column(
+        JSONB(none_as_null=True), default=None
+    )
     interval_seconds: Mapped[int] = mapped_column(Integer)
     enabled: Mapped[bool] = mapped_column(Boolean, server_default=text("true"))
     #: How many pages of an author's posts one run walks. One is the useful
@@ -992,6 +1013,7 @@ TABLE_NAMES: Final[tuple[str, ...]] = (
     "media_downloads",
     "transcriptions",
     "watchlist",
+    "following_reads",
     "collections",
     "collection_items",
 )

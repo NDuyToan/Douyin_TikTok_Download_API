@@ -27,7 +27,7 @@ elif sys.argv[1] == "offline":
     offline = importlib.util.module_from_spec(test_spec)
     test_spec.loader.exec_module(offline)
     with (folder / "dtk.dump").open("rb") as dump:
-        offline.exercise(dump, release.BASE[3], "0017", fixture=True)
+        offline.exercise(dump, release.BASE[3], "0018", fixture=True)
 elif sys.argv[1] == "update":
     overlay = release.ROOT / "before-update.yml"
     release.overlay(overlay, "dtk-research:before-update")

@@ -28,7 +28,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, Final
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select, true, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -36,7 +36,7 @@ from dtk.core.errors import InvalidParam
 from dtk.core.logging import get_logger
 from dtk.core.types import Platform
 from dtk.db.base import affected
-from dtk.db.models import WatchlistEntry
+from dtk.db.models import Task, WatchlistEntry
 
 log = get_logger(__name__)
 
@@ -233,11 +233,26 @@ async def due(
     them all at once behind whoever is waiting on an interactive request.
     """
     stamp = now or datetime.now(UTC)
+    # Serialize scheduled Douyin feeds, including across worker processes.
+    # Other watch kinds keep their existing batch size.
+    feed = (WatchlistEntry.platform == "douyin") & (WatchlistEntry.kind == "author")
+    locked = await session.scalar(select(func.pg_try_advisory_xact_lock(62291019)))
+    busy = not locked or await session.scalar(
+        select(Task.id)
+        .join(WatchlistEntry, WatchlistEntry.last_task_id == Task.id)
+        .where(feed, Task.state.in_(("queued", "running")))
+        .limit(1)
+    )
     rows = (
         (
             await session.execute(
                 select(WatchlistEntry)
-                .where(WatchlistEntry.enabled.is_(True), WatchlistEntry.next_run_at <= stamp)
+                .where(
+                    WatchlistEntry.enabled.is_(True),
+                    WatchlistEntry.next_run_at <= stamp,
+                    ~feed if busy else true(),
+                )
+                .with_for_update(skip_locked=True)
                 .order_by(WatchlistEntry.next_run_at.asc())
                 .limit(limit)
             )
@@ -245,11 +260,24 @@ async def due(
         .scalars()
         .all()
     )
-    return list(rows)
+    result = []
+    for row in rows:
+        if row.platform == "douyin" and row.kind == "author":
+            if busy:
+                continue
+            busy = True
+        result.append(row)
+    return result
 
 
 def task_for(entry: WatchlistEntry) -> tuple[str, dict[str, Any]]:
     """The endpoint and parameters one run submits."""
+    if entry.platform == "douyin" and entry.kind == "author" and getattr(entry, "pages", 1) > 1:
+        return "archive.backfill", {
+            "platform": "douyin",
+            "author_id": entry.target_id,
+            "watch_id": str(entry.id),
+        }
     endpoint = f"{entry.platform}.{CAPABILITY[entry.kind]}"
     params: dict[str, Any] = {PARAMETER[entry.kind]: entry.target_id}
     if entry.kind == "author":
@@ -473,6 +501,7 @@ def as_dict(entry: WatchlistEntry) -> dict[str, Any]:
         "kind": entry.kind,
         "target_id": entry.target_id,
         "label": entry.label,
+        "category": entry.category,
         "interval_seconds": int(entry.interval_seconds),
         "enabled": bool(entry.enabled),
         "pages": int(entry.pages),

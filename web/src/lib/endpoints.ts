@@ -95,6 +95,7 @@ export const paths = {
   watchlist: {
     list: `${API_V1}/admin/watchlist`,
     create: `${API_V1}/admin/watchlist`,
+    read: `${API_V1}/archive/following/read`,
     pause: `${API_V1}/admin/watchlist/pause`,
     byId: (id: string) => `${API_V1}/admin/watchlist/${encodeURIComponent(id)}`,
   },

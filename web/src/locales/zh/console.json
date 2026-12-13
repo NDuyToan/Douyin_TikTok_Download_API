@@ -26,7 +26,7 @@
     "downloads": "下载",
     "transcriptions": "视频转写",
     "library": "资料库",
-    "watchlist": "关注列表",
+    "watchlist": "关注",
     "scheduler": "调度器",
     "mcp": "MCP"
   },
@@ -2521,8 +2521,8 @@
     "exportVideo": "导出视频文件"
   },
   "watchlist": {
-    "title": "关注列表",
-    "description": "本实例按定时重复采集的目标。正是它让快照历史变成真正的时间序列，而不是「谁碰巧解析过什么」的散点。",
+    "title": "关注",
+    "description": "后台定期采集新作品。打开频道或分类，即可在内容库查看视频。",
     "pauseAll": "全部暂停",
     "pauseConfirm": "{count, plural, other {确定暂停全部 # 个关注目标？}}已经采集到的内容不受影响，它们只是不再运行，直到你重新启用。",
     "paused": "已暂停",
@@ -2808,5 +2808,31 @@
       "how": "用安装脚本部署的，在安装目录里运行 ./dtkctl upgrade，它会拉镜像、跑迁移、重启，新版本号也由它自己记下。其他方式部署的，见自述文档的「更新到新版本」一节。数据、设置和身份池都不受影响。",
       "releaseNotes": "更新说明"
     }
+  },
+  "following": {
+    "channels": "抖音频道",
+    "hint": "新视频指关注后发布且尚未标记已读的视频。选择分类可查看对应频道。",
+    "all": "全部频道",
+    "videos": "视频",
+    "unread": "新视频",
+    "mark": "新 · 标记已读",
+    "pages": "每次检查的页数（1 表示仅检查最新一页）",
+    "markChannel": "将频道标为已读",
+    "markAll": "全部标记已读",
+    "confirm": "将「{name}」所有新视频标记为当前用户已读？",
+    "import": "批量关注频道",
+    "lines": "抖音主页完整链接或 sec_user_id，每行一个（最多 50 个）",
+    "category": "分类",
+    "follow": "关注",
+    "following": "已关注",
+    "check": "刷新",
+    "scheduled": "已安排在下次可用时检查",
+    "report": "已添加 {added} · 跳过重复 {skipped} · 待检查 {left}",
+    "advanced": "单个目标、其他平台与计划统计",
+    "growth": "增长最快",
+    "rate": "点赞 / 小时",
+    "rateHint": "最近 24 小时内首次与末次记录之间的平均每小时点赞增量。至少需要两次记录。",
+    "days": "{days} 天",
+    "since": "自 {time} 起"
   }
 }

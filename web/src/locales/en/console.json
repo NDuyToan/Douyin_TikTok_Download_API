@@ -26,7 +26,7 @@
     "downloads": "Downloads",
     "transcriptions": "Transcriptions",
     "library": "Library",
-    "watchlist": "Watchlist",
+    "watchlist": "Following",
     "scheduler": "Scheduler",
     "mcp": "MCP"
   },
@@ -2521,8 +2521,8 @@
     "exportVideo": "Export the video file"
   },
   "watchlist": {
-    "title": "Watchlist",
-    "description": "Targets this instance re-collects on a timer. This is what turns the snapshot history into a real time series instead of a scatter of whatever somebody happened to parse.",
+    "title": "Following",
+    "description": "Collect new posts in the background. Open a channel or category to explore its videos in Library.",
     "pauseAll": "Pause all",
     "pauseConfirm": "{count, plural, one {Pause # watched target?} other {Pause all # watched targets?}} Nothing already collected is affected; they simply stop running until you enable them again.",
     "paused": "Paused",
@@ -2808,5 +2808,31 @@
       "how": "Installed with the install script? Run ./dtkctl upgrade in its directory; it pulls, migrates and restarts, and records the new version itself. Otherwise see \"Updating to a new release\" in the README. Your data, settings and identity pool are untouched by it.",
       "releaseNotes": "Release notes"
     }
+  },
+  "following": {
+    "channels": "Douyin channels",
+    "hint": "New counts videos published after you followed a channel that you have not marked read. Choose a category to browse its channels.",
+    "all": "All channels",
+    "videos": "Videos",
+    "unread": "New videos",
+    "mark": "NEW · Mark read",
+    "pages": "Pages per check (1 checks the latest page only)",
+    "markChannel": "Mark channel read",
+    "markAll": "Mark all read",
+    "confirm": "Mark all new videos in {name} read for your account?",
+    "import": "Follow channels in bulk",
+    "lines": "Full Douyin profile links or sec_user_id, one per line (up to 50)",
+    "category": "Category",
+    "follow": "Follow",
+    "following": "Following",
+    "check": "Refresh",
+    "scheduled": "Check scheduled for the next available worker cycle",
+    "report": "Added {added} · Skipped duplicates {skipped} · Left to review {left}",
+    "advanced": "Single target, other platforms and schedule statistics",
+    "growth": "Fastest growth",
+    "rate": "Likes / h",
+    "rateHint": "Average likes gained per hour between the first and last observations in 24 hours. Requires two observations.",
+    "days": "{days} days",
+    "since": "Since {time}"
   }
 }

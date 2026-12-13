@@ -24,14 +24,25 @@ network fault says nothing about whether the post exists.
 from __future__ import annotations
 
 import asyncio
+import uuid
 from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Final
 
-from dtk.core.errors import ContentPrivate, DtkError, ErrorCode, Internal, InvalidParam
+from dtk.core.errors import (
+    ContentPrivate,
+    DtkError,
+    ErrorCode,
+    IdentityLoginRequired,
+    Internal,
+    InvalidParam,
+    NotConfigured,
+    UpstreamChanged,
+)
 from dtk.core.logging import get_logger
 from dtk.core.types import Platform
-from dtk.services import archive, channel_scans
+from dtk.db.models import WatchlistEntry
+from dtk.services import archive, channel_scans, snapshots
 from dtk.services.fetch import FetchContext
 from dtk.worker import registry
 
@@ -216,6 +227,8 @@ async def backfill(
     author_id = str(params.get("author_id") or "").strip()
     if not author_id:
         raise InvalidParam("author_id is required")
+    if platform is Platform.DOUYIN and params.get("watch_id"):
+        return await _follow(deps, session, author_id, uuid.UUID(str(params["watch_id"])))
     if platform is Platform.DOUYIN and params.get("scan_token"):
         return await _scan(deps, session, author_id, str(params["scan_token"]))
     pages = min(max(int(params.get("pages") or 5), 1), MAX_PAGES)
@@ -362,3 +375,91 @@ def _empty(detail: str) -> dict[str, Any]:
 
 
 __all__ = ["backfill", "run"]
+
+
+async def _follow(
+    deps: OperationDeps, session: AsyncSession, author: str, watch_id: uuid.UUID
+) -> dict[str, Any]:
+    """Checkpoint a scheduled feed separately from the operator's historical scan.
+
+    The first run establishes a baseline. Later runs walk to the previous
+    first page's tail, yielding after the configured budget for this tick.
+    """
+    fetch = deps.fetch
+    assert fetch is not None
+    config = deps.config()
+    if not config.get("archive.enabled"):
+        raise NotConfigured("Enable archive.enabled before following channels")
+    pause = max(1.0, float(config.get("archive.recheck_pause_seconds")))
+    interval = int(config.get("snapshot.min_interval_seconds"))
+    for index in range(10):
+        if index:
+            await asyncio.sleep(pause)
+        entry = await session.get(WatchlistEntry, watch_id, populate_existing=True)
+        if (
+            not entry
+            or not entry.enabled
+            or entry.target_id != author
+            or not deps.config().get("watchlist.enabled")
+        ):
+            return {"stopped": "paused"}
+        state = entry.feed_checkpoint or {}
+        budget = entry.pages
+        await session.commit()
+        parsed: list[Any] = []
+        call = registry.resolve(
+            "douyin.author_posts",
+            {"author_id": author, "count": 20, "cursor": state.get("cursor") or "0"},
+            config,
+        )
+        response = await fetch.fetch(
+            session,
+            call.platform,
+            call.endpoint,
+            call.params,
+            parse=_capturer(call, parsed),
+            cache_ttl=0,
+            ctx=FetchContext(),
+        )
+        if getattr(response, "guest_fallback", False):
+            raise IdentityLoginRequired("A guest feed may omit recent videos")
+        if not parsed:
+            raise UpstreamChanged("author_posts")
+        page = parsed[-1]
+        ids = [item.content_id for item in page.items]
+        anchor = state.get("anchor")
+        done = not page.has_more or not anchor or anchor in ids
+        entry = await session.get(
+            WatchlistEntry, watch_id, populate_existing=True, with_for_update=True
+        )
+        if not entry or not entry.enabled or (entry.feed_checkpoint or {}) != state:
+            return {"stopped": "superseded"}
+        if not done and (
+            not page.cursor or page.cursor == "0" or page.cursor in state.get("recent", [])
+        ):
+            entry.feed_checkpoint = {"anchor": anchor}
+            await session.commit()
+            raise UpstreamChanged("author_posts.cursor")
+        await archive.record(session, [page], store_raw=bool(config.get("archive.store_raw")))
+        for item in page.items:
+            await snapshots.record_content(session, item, min_interval=interval)
+        if page.items:
+            await snapshots.record_author(session, page.items[0].author, min_interval=interval)
+            if not entry.label:
+                entry.label = page.items[0].author.nickname
+        head = state.get("head") or (ids[-1] if ids else anchor)
+        if done:
+            entry.feed_checkpoint = {"anchor": head}
+        else:
+            entry.feed_checkpoint = {
+                "anchor": anchor,
+                "head": head,
+                "cursor": page.cursor,
+                "recent": [*state.get("recent", [])[-63:], page.cursor],
+            }
+            if index + 1 >= budget:
+                entry.next_run_at = datetime.now(UTC) + timedelta(minutes=1)
+        await session.commit()
+        if done or index + 1 >= budget:
+            return {"pages": index + 1, "complete": done}
+    raise Internal("Invalid watch page budget")

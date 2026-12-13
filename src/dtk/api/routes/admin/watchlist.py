@@ -15,6 +15,7 @@ the same scheduler (docs/design/18, §5).
 from __future__ import annotations
 
 import uuid
+from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import APIRouter, Depends, Path, Query, Request
@@ -30,10 +31,10 @@ from dtk.api.routes.support import (
     ok,
     read_admin,
 )
-from dtk.core.errors import NotFound
+from dtk.core.errors import InvalidParam, NotFound
 from dtk.core.logging import get_logger
 from dtk.core.types import Platform, WatchKind
-from dtk.services import watchlist
+from dtk.services import following, watchlist
 
 log = get_logger(__name__)
 
@@ -66,10 +67,11 @@ async def list_watchlist(
     rows, total = await watchlist.search(
         request.state.db, spec, limit=limit or DEFAULT_ADMIN_PAGE_SIZE, offset=offset
     )
+    info = await following.summaries(request.state.db, rows, principal.user_id)
     return ok(
         request,
         {
-            "items": [watchlist.as_dict(row) for row in rows],
+            "items": [{**watchlist.as_dict(row), **info.get(str(row.id), {})} for row in rows],
             "total": total,
             "stats": await watchlist.stats(request.state.db),
             "min_interval_seconds": _floor(request),
@@ -108,6 +110,7 @@ async def add_watch(
         created_by=principal.user_id,
         floor=_floor(request),
     )
+    entry.category = (body.category or "").strip() or None
     await audit(
         request,
         principal,
@@ -160,6 +163,12 @@ async def update_watch(
     )
     if entry is None:
         raise NotFound("no such watchlist entry", details={"entry_id": str(entry_id)})
+    if "category" in body.model_fields_set:
+        entry.category = (body.category or "").strip() or None
+    if body.refresh:
+        if not entry.enabled or not request.app.state.config.get("watchlist.enabled"):
+            raise InvalidParam("Enable scheduled collection first")
+        entry.next_run_at = datetime.now(UTC)
     await audit(
         request,
         principal,

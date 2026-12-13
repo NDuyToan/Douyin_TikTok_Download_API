@@ -69,9 +69,21 @@ async def seed():
     await db.close()
 asyncio.run(seed())
 PYTHON
+# Rehearse from the last published Library build, pinned to its AMD64 digest.
+baseline=ghcr.io/nduytoan/dtk-research@sha256:df0e702b7fc23fcd1f914daac4d2fe4b72739b887c59fe36b51cebb259d9ff24
+docker pull --platform linux/amd64 "$baseline"
+docker tag "$baseline" dtk-app:dev
+"${compose[@]}" run --rm --no-deps migrate migrate 0018
+test "$(sql -c 'SELECT version_num FROM alembic_version')" = 0018
+sql <<'SQL'
+INSERT INTO channel_scans(author_id,progress) VALUES ('author','{"state":"paused","pages":9}');
+INSERT INTO watchlist(platform,kind,target_id,interval_seconds,enabled) VALUES ('douyin','author','author',7200,false);
+SQL
 "${compose[@]}" up --no-build --no-deps -d --wait --wait-timeout 240 api worker
 fingerprint() {
   sql <<'SQL' | sha256sum
+SELECT to_jsonb(c) FROM channel_scans c;
+SELECT to_jsonb(w)-ARRAY['category','feed_checkpoint'] FROM watchlist w;
 SELECT to_jsonb(u) FROM users u ORDER BY id;
 SELECT to_jsonb(i) FROM identities i ORDER BY id;
 SELECT to_jsonb(s) FROM settings s ORDER BY key;
@@ -92,11 +104,13 @@ CALL refresh_continuous_aggregate('endpoint_identity_health_5m',NULL,NULL);
 SQL
 before=$(fingerprint)
 python3 scripts/ci-release-drill.py upgrade
-test "$(sql -c 'SELECT version_num FROM alembic_version')" = 0018
+test "$(sql -c 'SELECT version_num FROM alembic_version')" = 0019
 test "$before" = "$(fingerprint)"
 test "$(sql -c "SELECT count(*) FROM archived_contents WHERE digg_count=42 AND play_count IS NULL")" = 1
 test "$(sql -c 'SELECT count(*) FROM archived_contents WHERE digg_count IS NULL')" = 74
-echo '0017 -> 0018 preserved all seeded rows and populated the latest counters'
+test "$(sql -c 'SELECT count(*) FROM following_reads')" = 0
+test "$(sql -c 'SELECT count(*) FROM watchlist WHERE category IS NULL AND feed_checkpoint IS NULL')" = 1
+echo '0017 -> 0018 -> 0019 preserved all seeded rows and populated the latest counters'
 curl -fsS http://127.0.0.1:8000/readyz >/dev/null
 curl -fsS http://127.0.0.1:8000/library | grep -q 'id="root"'
 "${compose[@]}" exec -T api python - <<'PY'
@@ -105,7 +119,7 @@ from dtk.db.migrate import head_revision
 from dtk.media.client import DownloaderClient
 from dtk.services import channel_scans
 from redis.asyncio import Redis
-assert head_revision() == '0018'
+assert head_revision() == '0019'
 assert any('keys_only' in p.read_text() for p in pathlib.Path('/app/web/dist/assets').glob('*.js'))
 async def check():
     async with Redis.from_url(os.environ['DTK_REDIS_URL']) as redis:
@@ -118,14 +132,16 @@ async def check():
 asyncio.run(check())
 PY
 python3 scripts/ci-release-drill.py offline
-test "$(sql -c 'SELECT version_num FROM alembic_version')" = 0018
+test "$(sql -c 'SELECT version_num FROM alembic_version')" = 0019
 test "$before" = "$(fingerprint)"
-# Start an alternate image on 0018 and rehearse the no-migration update path.
+# Start an alternate image on 0019 and rehearse the no-migration update path.
 docker build -t dtk-research:before-update - <<'DOCKER'
 FROM dtk-research:ci
 LABEL dtk.fixture=before-update
 DOCKER
 python3 scripts/ci-release-drill.py update
-test "$(sql -c 'SELECT version_num FROM alembic_version')" = 0018
+test "$(sql -c 'SELECT version_num FROM alembic_version')" = 0019
 test "$before" = "$(fingerprint)"
 python3 scripts/ci-release-drill.py rollback
+test "$(sql -c 'SELECT version_num FROM alembic_version')" = 0018
+test "$before" = "$(fingerprint)"

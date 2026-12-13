@@ -32,6 +32,33 @@ export function ChannelScan({ onBrowse }: { onBrowse: (id: string) => void }) {
     enabled: Boolean(author),
     refetchInterval: (query) => (query.state.data?.state === 'running' ? 4000 : false),
   })
+  const watched = useApiQuery<{
+    items: Array<{ target_id: string }>
+    min_interval_seconds: number
+  }>({
+    key: ['admin', 'watchlist', 'douyin'],
+    path: paths.watchlist.list,
+    params: { platform: 'douyin', kind: 'author', limit: '500' },
+    enabled: Boolean(author),
+  })
+  const following = watched.data?.items.some((row) => row.target_id === author)
+  const follow = useApiMutation<unknown, string>(
+    (id) =>
+      apiPost(paths.watchlist.create, {
+        platform: 'douyin',
+        kind: 'author',
+        target_id: id,
+        pages: 5,
+        interval_seconds: Math.max(7200, watched.data?.min_interval_seconds ?? 0),
+      }),
+    {
+      onSuccess: () => {
+        void invalidate(['admin', 'watchlist'])
+        toast.success(t('watchlist.toast.added'))
+      },
+      onError: (error) => toast.apiError(error),
+    },
+  )
   const data = progress.data
   useEffect(() => {
     if (data?.state === 'done' || data?.state === 'paused')
@@ -99,6 +126,14 @@ export function ChannelScan({ onBrowse }: { onBrowse: (id: string) => void }) {
           <div className="u-row u-row-wrap">
             <Button variant="ghost" title={author} onClick={() => onBrowse(author)}>
               {data.nickname || author.slice(0, 20) + '…'} ↗
+            </Button>
+            <Button
+              size="sm"
+              disabled={following || watched.isLoading}
+              loading={follow.isPending}
+              onClick={() => follow.mutate(author)}
+            >
+              {t(following ? 'following.following' : 'following.follow')}
             </Button>
             <span role="status">
               {t(`library.scan.${data.state}`)} ·{' '}

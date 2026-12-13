@@ -46,6 +46,7 @@ import {
   exportCsv,
 } from './libraryResearch'
 import { LibraryPagination } from './LibraryPagination'
+import { useReadVideos } from './Following'
 import { ChannelScan } from './ChannelScan'
 import styles from './Library.module.css'
 import { NO_TALLY, eachInTurn, type StopFlag, type Tally } from './downloadRuns'
@@ -71,6 +72,8 @@ interface ArchivedAuthor {
 }
 
 export interface ArchivedRow {
+  unread?: boolean
+  growth?: number | null
   stats: Record<Metric, number | null>
   platform: string
   content_id: string
@@ -177,6 +180,9 @@ const NO_ROWS: ArchivedRow[] = []
 type BulkAction = 'store' | 'transcribe'
 
 const NO_FILTERS = {
+  feed: '',
+  category: '',
+  recent: '',
   author_name: '',
   published_from: '',
   published_until: '',
@@ -212,6 +218,7 @@ function paramOf(field: keyof Filters): string {
 
 /** Values a menu can hold; anything else in a URL is dropped rather than sent. */
 const KNOWN: Partial<Record<keyof Filters, readonly string[]>> = {
+  feed: ['all', 'new'],
   platform: PLATFORMS,
   kind: KINDS,
   duration_bucket: DURATIONS,
@@ -319,6 +326,10 @@ function queryOf(filters: Filters): Record<string, string> {
     if (key === 'published_until') date.setDate(date.getDate() + 1)
     params[key] = date.toISOString()
   }
+  if (filters.recent) {
+    delete params['recent']
+    if (Number.isFinite(Date.parse(filters.recent))) params['published_from'] = filters.recent
+  }
   return params
 }
 
@@ -346,7 +357,11 @@ export default function Library() {
     setDraftQ(applied.q)
   }
   const draft: Filters = { ...applied, q: draftQ }
-  const [sort, setSort] = useState<SortState | null>(null)
+  const markRead = useReadVideos()
+  const [readChannel, setReadChannel] = useState(false)
+  const [sort, setSort] = useState<SortState | null>(
+    applied.feed ? { columnId: 'created', direction: 'desc' } : null,
+  )
   const [limit, setLimit] = useState('20')
   const newestFirst = sort?.columnId === 'created' && sort.direction === 'desc'
   const order = sort ? { sort: sort.columnId, direction: sort.direction } : {}
@@ -383,9 +398,12 @@ export default function Library() {
 
   // Preserve the page window during a request. The server clamps a page
   // that disappeared when posts were removed.
-  const pages = list.data?.total != null
-    ? Math.max(1, Math.ceil(list.data.total / Number(limit)))
-    : position.filterKey === filterKey ? position.pages : 1
+  const pages =
+    list.data?.total != null
+      ? Math.max(1, Math.ceil(list.data.total / Number(limit)))
+      : position.filterKey === filterKey
+        ? position.pages
+        : 1
   const current = list.data?.page ?? page
   if (position.filterKey !== filterKey || position.page !== current || position.pages !== pages) {
     setPosition({ filterKey, page: current, pages })
@@ -796,6 +814,17 @@ export default function Library() {
         width: '40%',
         cell: (row) => (
           <div className={styles.cell}>
+            {row.unread && (
+              <Button
+                size="sm"
+                onClick={(event) => {
+                  event.stopPropagation()
+                  markRead.mutate({ content_id: row.content_id })
+                }}
+              >
+                {t('following.mark')}
+              </Button>
+            )}
             <span className="u-truncate" title={row.title}>
               {row.title || row.description || (
                 <span className="u-muted">{t('library.untitled')}</span>
@@ -821,9 +850,28 @@ export default function Library() {
         id: 'created',
         header: t('library.column.published'),
         minWidth: '130px',
-        cell: (row) => <PublishedDate value={row.created_at} />,
+        cell: (row) => (
+          <div className={styles.cell}>
+            <PublishedDate value={row.created_at} />
+            {row.created_at && (
+              <span className={styles.sub}>{formatters.relative(row.created_at)}</span>
+            )}
+          </div>
+        ),
         sortValue: (row) => row.created_at,
       },
+      ...(sort?.columnId === 'growth'
+        ? [
+            {
+              id: 'growth',
+              header: t('following.rate'),
+              minWidth: '108px',
+              cell: (row: ArchivedRow) =>
+                row.growth == null ? '—' : formatters.number(row.growth),
+              sortValue: (row: ArchivedRow) => row.growth,
+            },
+          ]
+        : []),
       ...METRICS.map((id): Column<ArchivedRow> => ({
         id,
         header: t(`library.research.${id}`),
@@ -885,7 +933,7 @@ export default function Library() {
         sortValue: (row) => row.last_seen_at,
       },
     ],
-    [formatters, narrow, t],
+    [formatters, narrow, t, markRead, sort?.columnId],
   )
 
   const total = stats.data?.contents ?? 0
@@ -974,18 +1022,83 @@ export default function Library() {
         ))}
       </div>
 
-      {atLeast(session.data?.role, 'operator') && (
+      {!applied.feed && atLeast(session.data?.role, 'operator') && (
         <ChannelScan
           onBrowse={(id) => search({ ...NO_FILTERS, author_uid: id, platform: 'douyin' })}
         />
       )}
+      <div className="u-row u-row-wrap">
+        {atLeast(session.data?.role, 'viewer') && (
+          <>
+            <Link href="/watchlist">{t('watchlist.title')}</Link>
+            {applied.category && <strong>{applied.category}</strong>}
+            {(['all', 'new'] as const).map((mode) => (
+              <Button
+                key={mode}
+                size="sm"
+                variant={applied.feed === mode ? 'primary' : 'secondary'}
+                onClick={() => {
+                  search({ ...applied, feed: mode, platform: 'douyin', kind: 'video' })
+                  setSort({ columnId: 'created', direction: 'desc' })
+                }}
+              >
+                {t(mode === 'new' ? 'following.unread' : 'following.all')}
+              </Button>
+            ))}
+            {applied.feed && applied.author_uid && (
+              <>
+                <Button size="sm" onClick={() => setReadChannel(true)}>
+                  {t('following.markChannel')}
+                </Button>
+                <ConfirmDialog
+                  open={readChannel}
+                  title={t('following.markChannel')}
+                  description={t('following.confirm', { name: authorName })}
+                  confirmLabel={t('following.markChannel')}
+                  loading={markRead.isPending}
+                  onCancel={() => setReadChannel(false)}
+                  onConfirm={() =>
+                    markRead.mutate(
+                      { author_id: applied.author_uid, all_unread: true },
+                      { onSuccess: () => setReadChannel(false) },
+                    )
+                  }
+                />
+              </>
+            )}
+          </>
+        )}
+        {[1, 3, 7, 30].map((days) => (
+          <Button
+            key={days}
+            size="sm"
+            variant="secondary"
+            onClick={() => {
+              search({
+                ...applied,
+                recent: new Date(Date.now() - days * 86400000).toISOString(),
+                published_from: '',
+                published_until: '',
+              })
+            }}
+          >
+            {days === 1 ? '24h' : t('following.days', { days })}
+          </Button>
+        ))}
+        {applied.recent && (
+          <Button size="sm" variant="ghost" onClick={() => search({ ...applied, recent: '' })}>
+            {t('following.since', { time: formatters.dateTime(applied.recent) })} ×
+          </Button>
+        )}
+      </div>
       <Card title={t('library.filter.title')} description={t('library.filter.description')}>
         <form
           className={styles.filters}
           onSubmit={(event) => {
             event.preventDefault()
             const form = new FormData(event.currentTarget)
-            search({ ...draft, ...Object.fromEntries(form) })
+            const values = Object.fromEntries(form)
+            search({ ...draft, ...values, recent: values['published_from'] ? '' : draft.recent })
           }}
         >
           {/* The search row spans the grid: it is the only control here that
@@ -1227,6 +1340,17 @@ export default function Library() {
           ))}
         </div>
         <div className="u-row u-row-wrap">
+          <Button
+            variant={sort?.columnId === 'growth' ? 'primary' : 'secondary'}
+            title={t('following.rateHint')}
+            onClick={() =>
+              setSort(
+                sort?.columnId === 'growth' ? null : { columnId: 'growth', direction: 'desc' },
+              )
+            }
+          >
+            {t('following.growth')}
+          </Button>
           <Button
             variant={newestFirst ? 'primary' : 'secondary'}
             aria-pressed={newestFirst}
@@ -1818,6 +1942,7 @@ function CoverCard({
 }) {
   const { t } = useTranslation(['console', 'common'])
   const formatters = useFormatters()
+  const mark = useReadVideos()
   const local = row.stored?.cover
     ? paths.downloads.file(row.stored.download_id, row.stored.cover)
     : null
@@ -1854,6 +1979,7 @@ function CoverCard({
             ) : null}
           </span>
         </span>
+
         <span className={styles.cardTitle}>{row.title || t('library.untitled')}</span>
         <span className={styles.sub}>
           {t('library.column.published')} · <PublishedDate value={row.created_at} />
@@ -1862,6 +1988,15 @@ function CoverCard({
       {/* Outside the card's button, like the checkbox: the author is a second
           thing to click, and a button inside a button is invalid and would
           open the drawer as well. */}
+      {row.unread && (
+        <Button
+          size="sm"
+          loading={mark.isPending}
+          onClick={() => mark.mutate({ content_id: row.content_id })}
+        >
+          {t('following.mark')}
+        </Button>
+      )}
       <span className={styles.cardMeta}>
         <AuthorButton row={row} onPick={onAuthor} />
         <span className="u-mono">{row.platform}</span>

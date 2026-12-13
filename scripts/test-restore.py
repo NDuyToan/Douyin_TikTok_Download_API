@@ -250,7 +250,7 @@ def interrupt(*_):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("dump", type=Path)
-    parser.add_argument("--revision", choices=["0017", "0018"], default=REVISION)
+    parser.add_argument("--revision", choices=["0017", "0018", "0019"], default=REVISION)
     args = parser.parse_args()
     require(
         not os.getenv("DOCKER_HOST") and docker("context", "show") == "default",

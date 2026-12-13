@@ -38,6 +38,7 @@ from dtk.api.routes.schemas import (
     CollectionCreate,
     CollectionUpdate,
     ContentSelection,
+    ReadFollowing,
     RecheckRequest,
 )
 from dtk.api.routes.support import ok
@@ -54,7 +55,7 @@ from dtk.core.types import (
     UserRole,
 )
 from dtk.db.models import ArchivedContent
-from dtk.services import archive, channel_scans, collections, downloads, transcriptions
+from dtk.services import archive, channel_scans, collections, downloads, following, transcriptions
 
 log = get_logger(__name__)
 
@@ -105,6 +106,7 @@ COLLECTION_QUERY = Query(
 class ResearchQuery:
     sort: Literal[
         "seen",
+        "growth",
         "created",
         "duration",
         "kind",
@@ -118,6 +120,10 @@ class ResearchQuery:
         "play_count",
     ] = Query("seen", description="Global sort key.")
     direction: Literal["asc", "desc"] = Query("desc", description="Sort direction.")
+    feed: Literal["all", "new"] | None = Query(
+        None, description="Watched Douyin videos, all or unread."
+    )
+    category: str | None = Query(None, max_length=64, description="Watched channel category.")
     author_name: str | None = Query(
         None, max_length=128, description="Match part of the author nickname."
     )
@@ -158,9 +164,14 @@ class ResearchQuery:
         None, ge=0, le=9223372036854775807, description="Views (maximum)."
     )
 
-    def apply(self, spec: archive.ArchiveFilter) -> archive.ArchiveFilter:
+    def apply(self, spec: archive.ArchiveFilter, principal: Principal) -> archive.ArchiveFilter:
+        if (self.feed or self.category) and (principal.scoped or principal.role == UserRole.DEMO):
+            raise ForbiddenScope("Following requires a console session")
         return replace(
             spec,
+            reader=principal.user_id if self.feed or self.category else None,
+            category=self.category,
+            unread=self.feed == "new",
             sort=self.sort,
             direction=self.direction,
             author_name=self.author_name,
@@ -219,6 +230,7 @@ def _row(
     payload: dict[str, Any] = {
         "platform": content.platform,
         "content_id": content.content_id,
+        "growth": getattr(content, "growth", None),
         "kind": content.kind,
         "stats": {name: getattr(content, name) for name in archive.METRICS},
         "web_url": content.web_url,
@@ -310,7 +322,7 @@ async def list_archive(
         collection_id=collection,
         stored=stored,
     )
-    spec = research.apply(spec)
+    spec = research.apply(spec, principal)
     size = limit or archive.DEFAULT_PAGE
     pagination = {}
     offset = 0
@@ -329,12 +341,19 @@ async def list_archive(
         cursor=cursor,
         keys_only=keys_only,
     )
+    items: list[dict[str, Any]] = (
+        [{"platform": r.platform, "content_id": r.content_id} for r in rows]
+        if keys_only
+        else await _described(request, principal, rows)
+    )
+    if not keys_only and spec.reader is not None:
+        fresh = await following.unread_ids(request.state.db, spec.reader, rows)
+        for item in items:
+            item["unread"] = item["content_id"] in fresh
     return ok(
         request,
         {
-            "items": [{"platform": r.platform, "content_id": r.content_id} for r in rows]
-            if keys_only
-            else await _described(request, principal, rows),
+            "items": items,
             "cursor": next_cursor,
             "has_more": bool(next_cursor),
             **pagination,
@@ -426,6 +445,33 @@ async def channel_control(
     )
 
 
+@router.post(
+    "/following/read",
+    summary="Mark followed videos read",
+    openapi_extra={I18N_KEY: "following_read"},
+)
+async def read_following(
+    request: Request, body: ReadFollowing, principal: Principal = Depends(enforce_rate_limit)
+) -> Any:
+    """Record personal read receipts for one video or a confirmed feed."""
+    principal.require(Scope.ARCHIVE_READ)
+    if (
+        principal.scoped
+        or principal.role == UserRole.DEMO
+        or not (body.content_id or body.all_unread)
+    ):
+        raise InvalidParam("A console session and an explicit selection are required")
+    count = await following.mark_read(
+        request.state.db,
+        principal.user_id,
+        author_id=body.author_id,
+        category=body.category,
+        content_id=body.content_id,
+    )
+    await request.state.db.commit()
+    return ok(request, {"marked": count})
+
+
 @router.get("/stats", summary="Archive totals", openapi_extra={I18N_KEY: "archive_stats"})
 async def archive_stats(
     request: Request,
@@ -502,7 +548,7 @@ async def export_archive(
         collection_id=collection,
         stored=stored,
     )
-    return _export(research.apply(spec))
+    return _export(research.apply(spec, principal))
 
 
 @router.post(

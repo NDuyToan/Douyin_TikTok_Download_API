@@ -100,6 +100,7 @@ def fingerprint(db="dtk"):
           (SELECT jsonb_agg(jsonb_build_array(id,platform,source,cookies_encrypted,
              fingerprint->>'user_agent',proxy_id) ORDER BY id) FROM identities WHERE source='imported'),
           (SELECT jsonb_agg(jsonb_build_array(key,value) ORDER BY key) FROM settings),
+          (SELECT jsonb_agg(jsonb_build_array(id,platform,kind,target_id,enabled,interval_seconds,pages) ORDER BY id) FROM watchlist),
           (SELECT count(*) FROM archived_contents),
           (SELECT count(*) FROM media_downloads)
         )::text)
@@ -329,8 +330,8 @@ def verify_state(folder, state):
 def upgrade(sha, *, app_only=False):
     require(re.fullmatch(SHA, sha), "Expected full lowercase commit SHA")
     previous = check()
-    expected = "0018" if app_only else "0017"
-    require(revision() == expected, f"Expected schema {expected}")
+    expected = ("0019",) if app_only else ("0017", "0018")
+    require(revision() in expected, f"Expected schema {expected}")
     idle()
     need = int(sql("SELECT pg_database_size(current_database())")) * 3 + 4 * GIB
     require(shutil.disk_usage(ROOT).free > need, "Insufficient space for backup and recovery")
@@ -346,19 +347,20 @@ def install_image(tag, sha, previous, need, *, app_only=False):
         and img["Config"]["Labels"].get("org.opencontainers.image.revision") == sha,
         "Wrong platform or SHA",
     )
+    head = run(
+        "docker",
+        "run",
+        "--rm",
+        "--network=none",
+        "--entrypoint",
+        "python",
+        img["Id"],
+        "-c",
+        "from dtk.db.migrate import head_revision; print(head_revision())",
+    )
+    require(head == "0019", "Expected image schema 0019")
     if app_only:
-        head = run(
-            "docker",
-            "run",
-            "--rm",
-            "--network=none",
-            "--entrypoint",
-            "python",
-            img["Id"],
-            "-c",
-            "from dtk.db.migrate import head_revision; print(head_revision())",
-        )
-        require(head == revision() == "0018", "Image and database must both use schema 0018")
+        require(head == revision() == "0019", "Image and database must both use schema 0019")
         if img["Id"] == previous:
             print("Requested image already running")
             return
@@ -378,11 +380,12 @@ def install_image(tag, sha, previous, need, *, app_only=False):
         idle()
         state = backup(folder, previous)
         if app_only:
-            require(state["revision"] == "0018", "Database changed during update")
+            require(state["revision"] == "0019", "Database changed during update")
         else:
+            require(state["revision"] in ("0017", "0018"), "Database changed during upgrade")
             migrated = True
             compose("run", "--no-deps", "--rm", "migrate", overlay=folder / "next.yml")
-        require(revision() == "0018", "Migration failed")
+        require(revision() == "0019", "Migration failed")
         verify_state(folder, state)
         start(folder / "next.yml")
         require(check() == img["Id"], "Unexpected deployed image")
@@ -390,8 +393,8 @@ def install_image(tag, sha, previous, need, *, app_only=False):
     except (Exception, KeyboardInterrupt):
         print("Upgrade interrupted. Recovering the previous application.", file=sys.stderr)
         stop()
-        if revision() in ("0017", "0018"):
-            if migrated and revision() == "0018":
+        if revision() in ("0017", "0018", "0019"):
+            if migrated and revision() == "0019":
                 idle()
             start(folder / "previous.yml")
             require(check() == previous, "Failed to restore previous application")
@@ -450,8 +453,8 @@ def switch_database(candidate):
 
 def rollback(folder):
     state = verify(folder)
-    require(revision() == "0018", "Full rollback expects schema 0018")
-    require(state["revision"] == "0017", "Wrong recovery point")
+    require(revision() == "0019", "Full rollback expects schema 0019")
+    require(state["revision"] in ("0017", "0018"), "Wrong recovery point")
     for name in state["config"]:
         require(
             digest(Path(name)) == digest(folder / name),
@@ -475,7 +478,10 @@ def rollback(folder):
     switch_database(candidate)
     verify_state(folder, state)
     start(folder / "previous.yml")
-    require(check() == state["old"] and revision() == "0017", "Rollback did not pass health checks")
+    require(
+        check() == state["old"] and revision() == state["revision"],
+        "Rollback did not pass health checks",
+    )
     verify_state(folder, state)
     print("Application and database restored")
 

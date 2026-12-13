@@ -1,6 +1,14 @@
 # Tiến độ nâng cấp Douyin v5.2.0
 
-Ngày 13/12/2026 · Nhánh `codex/douyin-research` · Migration `0017 → 0018`. Đã push nhánh nghiên cứu lên fork NDuyToan. Chưa triển khai VPS.
+## Following · 0019
+
+Bản Library 0018 đã được triển khai. Following đang ở nhánh codex/douyin-research, chưa triển khai VPS.
+
+1. Vào Following → Follow channels in bulk. Dán tối đa 50 URL hồ sơ Douyin đầy đủ hoặc sec_user_id, mỗi dòng một kênh. Chọn một Category cho nhóm và bấm Follow. Lặp lại cho nhóm khác. Edit cho phép chuyển nhóm, đổi lịch hoặc độ sâu. Mỗi kênh thuộc tối đa một nhóm.
+2. Mở New videos hoặc Videos theo nhóm hay từng kênh. NEW dành cho video có ngày đăng từ thời điểm bắt đầu theo dõi và chưa được tài khoản đánh dấu đã xem. Danh sách kênh và lịch dùng chung. Các video chưa biết ngày đăng vẫn ở Videos. Mark all read tác động đến toàn bộ phạm vi ghi trên hộp xác nhận.
+3. Lịch mặc định của form nhập hàng loạt là 2 giờ. Refresh đưa kênh vào lượt kiểm tra kế tiếp. Mỗi lượt worker chọn tối đa một kênh Douyin, nên 10 kênh cần nhiều lượt. Lần đầu lấy trang đầu, các lần tiếp đi tới mốc cũ. Kênh cũ đặt 1 trang vẫn chỉ lấy trang đầu. Dùng Scan full history khi cần lịch sử.
+4. Fastest growth xếp theo mức tăng lượt thích trung bình mỗi giờ giữa hai lần đo đầu và cuối trong 24 giờ gần nhất. Thiếu dữ liệu hiển thị dấu gạch. Không lấy thêm dữ liệu từ Douyin khi xem.
+5. Đã thử Chrome với 10 kênh giả, PostgreSQL tạm, migration hai chiều và tiếp tục khi hết số trang. Kiểm tra CI trước khi triển khai. Chưa thử tải thực tế trên các kênh Douyin.
 
 ## Cách sử dụng
 

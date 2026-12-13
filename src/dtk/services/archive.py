@@ -37,15 +37,22 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Final
 
-from sqlalchemy import delete, func, literal, or_, select, tuple_, update
-from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy import BigInteger, cast, delete, func, literal, or_, select, text, tuple_, update
+from sqlalchemy.dialects.postgresql import aggregate_order_by, insert
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import defer, load_only
+from sqlalchemy.orm import defer, load_only, with_expression
 
 from dtk.core.logging import get_logger
 from dtk.db.base import affected
-from dtk.db.models import ArchivedAuthor, ArchivedContent, CollectionItem, MediaDownload
+from dtk.db.models import (
+    ArchivedAuthor,
+    ArchivedContent,
+    CollectionItem,
+    ContentSnapshot,
+    MediaDownload,
+)
 from dtk.models import Author, Content, Page
+from dtk.services import following
 
 log = get_logger(__name__)
 
@@ -124,8 +131,8 @@ def script_of(*texts: str | None) -> str:
     otherwise flip class on one stray character.
     """
     cjk = latin = 0
-    for text in texts:
-        for char in text or "":
+    for part in texts:
+        for char in part or "":
             if not char.isalpha():
                 continue
             name = unicodedata.name(char, "")
@@ -374,6 +381,9 @@ class ArchiveFilter:
 
     sort: str = "seen"
     direction: str = "desc"
+    reader: uuid.UUID | None = None
+    category: str | None = None
+    unread: bool = False
     author_name: str | None = None
     published_from: datetime | None = None
     published_until: datetime | None = None
@@ -446,6 +456,8 @@ def _search_clause(term: str) -> Any:
 
 
 def _apply(statement: Any, spec: ArchiveFilter) -> Any:
+    if spec.reader is not None:
+        statement = statement.where(following.feed(spec.reader, spec.category, spec.unread))
     if spec.author_name:
         statement = statement.where(
             ArchivedContent.author_nickname.ilike(
@@ -529,6 +541,7 @@ SORTS: Final[dict[str, Any]] = {
     **{name: getattr(ArchivedContent, name) for name in METRICS},
     "created": ArchivedContent.platform_created_at,
     "seen": ArchivedContent.last_seen_at,
+    "growth": ArchivedContent.growth,
     "duration": ArchivedContent.duration_ms,
     "title": ArchivedContent.title,
     "kind": ArchivedContent.kind,
@@ -547,9 +560,9 @@ def _rank_cursor(row: ArchivedContent, spec: ArchiveFilter) -> str:
     return base64.urlsafe_b64encode(raw.encode()).decode()
 
 
-def _after(cursor: str, spec: ArchiveFilter) -> Any:
+def _after(cursor: str, spec: ArchiveFilter, expression: Any = None) -> Any:
     """NULLs are last in both directions. Ties always advance by the primary key."""
-    column = SORTS[spec.sort]
+    column = SORTS[spec.sort] if expression is None else expression
     try:
         name, direction, value, platform, cid = json.loads(base64.urlsafe_b64decode(cursor))
         if (
@@ -565,7 +578,7 @@ def _after(cursor: str, spec: ArchiveFilter) -> Any:
             value = datetime.fromisoformat(value)
             if value.tzinfo is None:
                 return False
-        elif name in METRICS or name == "duration":
+        elif name in METRICS or name in ("duration", "growth"):
             if type(value) is not int or not -(2**63) <= value < 2**63:
                 return False
         elif not isinstance(value, str):
@@ -574,6 +587,31 @@ def _after(cursor: str, spec: ArchiveFilter) -> Any:
         return or_(beyond, column.is_(None), (column == value) & tie)
     except (ValueError, TypeError, binascii.Error):
         return False
+
+
+def _like_velocity() -> Any:
+    """Measured likes/hour over the latest day. Only computed for growth ranking."""
+    snap = ContentSnapshot
+    elapsed = func.extract("epoch", func.max(snap.ts) - func.min(snap.ts))
+    latest = func.array_agg(aggregate_order_by(snap.digg_count, snap.ts.desc()))[1]
+    first = func.array_agg(aggregate_order_by(snap.digg_count, snap.ts.asc()))[1]
+    return (
+        select(
+            snap.platform,
+            snap.content_id,
+            cast(func.round((latest - first) * 3600.0 / func.nullif(elapsed, 0)), BigInteger).label(
+                "rate"
+            ),
+        )
+        .where(
+            snap.content_type == "video",
+            snap.digg_count.is_not(None),
+            snap.ts >= func.now() - text("interval '24 hours'"),
+        )
+        .group_by(snap.platform, snap.content_id)
+        .having(elapsed > 0)
+        .subquery()
+    )
 
 
 async def search(
@@ -597,19 +635,28 @@ async def search(
     if offset:
         statement = statement.offset(offset)
 
+    column = SORTS[spec.sort]
+    if spec.sort == "growth":
+        rates = _like_velocity()
+        column = rates.c.rate
+        statement = statement.outerjoin(
+            rates,
+            (rates.c.platform == ArchivedContent.platform)
+            & (rates.c.content_id == ArchivedContent.content_id),
+        ).options(with_expression(ArchivedContent.growth, column))
     if keys_only:
-        statement = statement.options(
-            load_only(ArchivedContent.platform, ArchivedContent.content_id, SORTS[spec.sort])
-        )
+        fields = [ArchivedContent.platform, ArchivedContent.content_id]
+        if spec.sort != "growth":
+            fields.append(column)
+        statement = statement.options(load_only(*fields))
     else:
         statement = statement.options(defer(ArchivedContent.raw))
         if not include_media:
             statement = statement.options(defer(ArchivedContent.media))
     if spec.sort != "seen" or spec.direction != "desc":
-        column = SORTS[spec.sort]
         order = column.asc() if spec.direction == "asc" else column.desc()
         if cursor:
-            statement = statement.where(_after(cursor, spec))
+            statement = statement.where(_after(cursor, spec, column))
         statement = statement.order_by(
             order.nulls_last(), ArchivedContent.platform, ArchivedContent.content_id
         ).limit(size + 1)

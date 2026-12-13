@@ -636,6 +636,10 @@
         "summary": "Change a role or reset a password",
         "description": "The password reset an administrator performs for someone else."
       },
+      "following_read": {
+        "summary": "Mark followed videos read",
+        "description": "Mark one or all matching videos as read for this account."
+      },
       "watchlist_create": {
         "summary": "Watch a target",
         "description": "Start collecting one author or post on a schedule."
@@ -793,6 +797,8 @@
       "ready": "Only identities the scheduler would hand out now: active, or degraded as a fallback. With `serves`, the identities the coverage card counts as able to serve that endpoint.",
       "author_id": "Douyin sec_user_id.",
       "page": "Page number starting at 1. Omit cursor to use this mode and receive the filtered total.",
+      "feed": "Followed Douyin videos, all or unread.",
+      "category": "Filter by channel category.",
       "keys_only": "Return only platform and post IDs for selection.",
       "author_name": "Match part of the author nickname.",
       "published_from": "Published at or after this timestamp.",
@@ -1005,7 +1011,14 @@
         "password": "Set a new password, signing every session for that account out.",
         "role": "Change what the account may do. The last administrator cannot be demoted."
       },
+      "ReadFollowing": {
+        "author_id": "Watched author.",
+        "category": "Channel category.",
+        "content_id": "One video.",
+        "all_unread": "Mark all matching videos read."
+      },
       "WatchCreate": {
+        "category": "Channel category.",
         "interval_seconds": "How often to run it. Omitted means `watchlist.default_interval_seconds`. Anything under `watchlist.min_interval_seconds` is refused rather than silently raised to a number you did not ask for.",
         "kind": "`author` to watch someone's posts for new ones, `content` to watch one post's counters.",
         "label": "What to call it in the console. Filled in from the first successful run when omitted, so pasting a bare id is fine.",
@@ -1014,6 +1027,8 @@
         "target_id": "`sec_user_id` or `aweme_id`, as the platform spells it."
       },
       "WatchUpdate": {
+        "refresh": "Schedule a check.",
+        "category": "Channel category.",
         "enabled": "Pause it or start it again. A paused entry keeps its history.",
         "interval_seconds": "Change how often it runs. Same floor as on create.",
         "label": "Rename it in the console. Send null or an empty string to clear it, and the next successful run fills it in from the platform again; leave it out to keep the current one.",

@@ -636,6 +636,10 @@
         "summary": "修改角色或重置密码",
         "description": "管理员代他人执行的密码重置。"
       },
+      "following_read": {
+        "summary": "标记关注视频为已读",
+        "description": "仅为当前用户标记单条或全部匹配视频为已读。"
+      },
       "watchlist_create": {
         "summary": "监视一个目标",
         "description": "开始按计划采集某个作者或作品。"
@@ -793,6 +797,8 @@
       "ready": "只返回调度器此刻会分配出去的身份：正常的，以及作为兜底的降级身份。和 `serves` 一起用时，就是覆盖卡片里「可分配」数到的那些身份。",
       "author_id": "抖音用户的 sec_user_id。",
       "page": "页码从 1 开始，与游标互斥。指定页码时返回筛选后的总数。",
+      "feed": "已关注的抖音视频，全部或未读。",
+      "category": "按频道分类过滤。",
       "keys_only": "仅返回平台和作品 ID 用于批量选择。",
       "author_name": "按作者昵称部分匹配。",
       "published_from": "发布时间下限（含）。",
@@ -1005,7 +1011,14 @@
         "password": "设置新密码，同时登出该账号的所有会话。",
         "role": "修改该账号被允许做什么。最后一个管理员不能被降级。"
       },
+      "ReadFollowing": {
+        "author_id": "已关注的作者。",
+        "category": "频道分类。",
+        "content_id": "视频编号。",
+        "all_unread": "标记全部匹配视频为已读。"
+      },
       "WatchCreate": {
+        "category": "频道分类。",
         "interval_seconds": "多久跑一次。留空表示 `watchlist.default_interval_seconds`。低于 `watchlist.min_interval_seconds` 的取值会被拒绝，而不是悄悄抬到一个你没要求的数字。",
         "kind": "`author` 监控某人是否有新作品，`content` 监控某条作品的各项计数。",
         "label": "在控制台里怎么称呼它。留空则用第一次成功运行的结果自动填上，所以直接粘一个裸 ID 也没问题。",
@@ -1014,6 +1027,8 @@
         "target_id": "`sec_user_id` 或 `aweme_id`，按平台自己的叫法。"
       },
       "WatchUpdate": {
+        "refresh": "安排下一次检查。",
+        "category": "频道分类。",
         "enabled": "暂停或重新启用。暂停的条目会保留它的历史。",
         "interval_seconds": "修改运行频率。下限与创建时相同。",
         "label": "修改它在控制台里的名称。传 null 或空字符串即清除，下一次成功运行会重新用平台上的名字填上；不传则保持不变。",

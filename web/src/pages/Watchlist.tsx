@@ -17,15 +17,17 @@ import {
   type Column,
   useToast,
 } from '@/components'
-import { useApiMutation, useApiQuery, useFormatters, useInvalidate } from '@/hooks'
+import { useApiMutation, useApiQuery, useFormatters, useInvalidate, useSession } from '@/hooks'
 import { apiDelete, apiPatch, apiPost } from '@/lib/api'
 import { cn } from '@/lib/cn'
-import { libraryAuthorHref, libraryPostHref } from '@/lib/contentLinks'
+import { libraryPostHref } from '@/lib/contentLinks'
 import { paths } from '@/lib/endpoints'
 import { POLL } from '@/lib/query'
 import { TargetError, resolveLink } from '@/lib/targets'
 import { PLATFORMS, type Platform } from '@/lib/types'
 
+import { atLeast } from '@/lib/roles'
+import { Following, feedHref, type Channel } from './Following'
 import styles from './Watchlist.module.css'
 
 /**
@@ -50,7 +52,7 @@ const KINDS = ['author', 'content'] as const
 type Kind = (typeof KINDS)[number]
 
 /** Intervals worth offering. Anything below the server's floor is refused. */
-const INTERVALS = [900, 3600, 6 * 3600, 12 * 3600, 24 * 3600] as const
+const INTERVALS = [900, 3600, 7200, 6 * 3600, 12 * 3600, 24 * 3600] as const
 /** What the form starts on until the server says what its default is. */
 const FALLBACK_INTERVAL = 6 * 3600
 
@@ -92,11 +94,12 @@ function intervalChoices(floor: number, current: readonly number[]): number[] {
   return [...new Set([...allowed, ...current])].sort((a, b) => a - b)
 }
 
-interface WatchRow {
+interface WatchRow extends Channel {
+  nickname?: string
+  avatar_url?: string
   id: string
   platform: string
   kind: string
-  target_id: string
   label: string | null
   interval_seconds: number
   enabled: boolean
@@ -127,7 +130,7 @@ interface WatchList {
  */
 function libraryHref(row: WatchRow): string | null {
   if (row.kind === 'content') return libraryPostHref(row.platform, row.target_id)
-  return row.platform === 'tiktok' ? null : libraryAuthorHref(row.target_id)
+  return row.platform === 'tiktok' ? null : feedHref(row.target_id)
 }
 
 export default function Watchlist() {
@@ -136,6 +139,8 @@ export default function Watchlist() {
   const formatters = useFormatters()
   const invalidate = useInvalidate()
 
+  const manage = atLeast(useSession().data?.role, 'operator')
+  const [category, choose] = useState('')
   const [platform, setPlatform] = useState<Platform>('douyin')
   const [kind, setKind] = useState<Kind>('author')
   //: A link or an id, read on submit - see `BARE_ID`.
@@ -148,11 +153,16 @@ export default function Watchlist() {
   const [editing, setEditing] = useState<WatchRow | null>(null)
 
   const query = useApiQuery<WatchList>({
-    key: WATCHLIST_KEY,
+    key: [...WATCHLIST_KEY, 'channels'],
+    params: { limit: '500' },
     path: paths.watchlist.list,
     poll: POLL.slow,
   })
 
+  const channels = (query.data?.items ?? []).filter(
+    (r) => r.platform === 'douyin' && r.kind === 'author',
+  )
+  const selected = channels.some((r) => r.category === category) ? category : ''
   const floor = query.data?.min_interval_seconds ?? 0
   const serverDefault = query.data?.default_interval_seconds ?? FALLBACK_INTERVAL
   // The server's default is offered only when it clears the floor: a new
@@ -169,6 +179,7 @@ export default function Watchlist() {
 
   const refresh = (): void => {
     void invalidate(WATCHLIST_KEY)
+    void invalidate(['archive'])
   }
 
   /**
@@ -195,6 +206,7 @@ export default function Watchlist() {
       return apiPost(paths.watchlist.create, {
         platform: resolved.platform,
         kind,
+        pages: resolved.platform === 'douyin' && kind === 'author' ? 5 : 1,
         target_id: resolved.id,
         interval_seconds: chosenInterval,
         ...(label.trim() ? { label: label.trim() } : {}),
@@ -259,10 +271,24 @@ export default function Watchlist() {
         width: '32%',
         cell: (row) => {
           const href = libraryHref(row)
-          const name = row.label || row.target_id
+          const name = row.label || row.nickname || row.target_id
           return (
             <div className={styles.cell}>
               {/* To what this entry has collected: the reason it exists. */}
+              {row.avatar_url && (
+                <img
+                  src={row.avatar_url}
+                  width={32}
+                  height={32}
+                  loading="lazy"
+                  className={styles.avatar}
+                  referrerPolicy="no-referrer"
+                  alt=""
+                  onError={(e) => {
+                    e.currentTarget.hidden = true
+                  }}
+                />
+              )}
               {href ? (
                 <Link
                   href={href}
@@ -277,12 +303,32 @@ export default function Watchlist() {
                 </span>
               )}
               <span className={styles.sub}>
-                {t(`watchlist.kind.${row.kind}`)} · {row.platform}
+                {row.category || t(`watchlist.kind.${row.kind}`)} · {row.platform}
               </span>
             </div>
           )
         },
         sortValue: (row) => row.label ?? row.target_id,
+      },
+      {
+        id: 'unread',
+        header: t('following.unread'),
+        minWidth: '108px',
+        cell: (row) =>
+          row.unread != null ? (
+            <Link className={styles.feedLink} href={feedHref(row.target_id, '', true)}>
+              {row.unread}
+            </Link>
+          ) : (
+            '—'
+          ),
+        sortValue: (row) => row.unread,
+      },
+      {
+        id: 'videos',
+        header: t('following.videos'),
+        cell: (row) => row.videos ?? '—',
+        sortValue: (row) => row.videos,
       },
       {
         id: 'interval',
@@ -350,10 +396,22 @@ export default function Watchlist() {
       {
         id: 'actions',
         header: '',
-        width: '170px',
+        width: '245px',
         hideable: false,
         cell: (row) => (
           <span className="u-row">
+            <Button
+              size="sm"
+              disabled={!manage || !row.enabled || change.isPending}
+              onClick={() =>
+                change.mutate(
+                  { id: row.id, patch: { refresh: true } },
+                  { onSuccess: () => toast.success(t('following.scheduled')) },
+                )
+              }
+            >
+              {t('following.check')}
+            </Button>
             <Button
               size="sm"
               variant="ghost"
@@ -380,7 +438,7 @@ export default function Watchlist() {
         ),
       },
     ],
-    [change, formatters, remove, t],
+    [change, formatters, manage, remove, t, toast],
   )
 
   const stats = query.data?.stats
@@ -410,118 +468,133 @@ export default function Watchlist() {
         </Card>
       ) : null}
 
-      <div className={styles.tiles}>
-        <MetricTile
-          label={t('watchlist.metric.entries')}
-          value={formatters.number(stats?.entries ?? 0)}
-          loading={query.isLoading}
-          footer={t('watchlist.metric.enabled', { count: stats?.enabled ?? 0 })}
-        />
-        <MetricTile
-          label={t('watchlist.metric.runs')}
-          value={formatters.number(stats?.runs ?? 0)}
-          loading={query.isLoading}
-          footer={t('watchlist.metric.runsHint')}
-        />
-        <MetricTile
-          label={t('watchlist.metric.failing')}
-          value={formatters.number(stats?.failing ?? 0)}
-          loading={query.isLoading}
-          tone={(stats?.failing ?? 0) > 0 ? 'warning' : 'neutral'}
-          footer={t('watchlist.metric.failingHint')}
-        />
-      </div>
+      <Following
+        channels={channels}
+        category={selected}
+        choose={choose}
+        floor={floor}
+        manage={manage}
+        refresh={refresh}
+      />
+      <details>
+        <summary className={styles.summary}>{t('following.advanced')}</summary>
+        <div className={styles.tiles}>
+          <MetricTile
+            label={t('watchlist.metric.entries')}
+            value={formatters.number(stats?.entries ?? 0)}
+            loading={query.isLoading}
+            footer={t('watchlist.metric.enabled', { count: stats?.enabled ?? 0 })}
+          />
+          <MetricTile
+            label={t('watchlist.metric.runs')}
+            value={formatters.number(stats?.runs ?? 0)}
+            loading={query.isLoading}
+            footer={t('watchlist.metric.runsHint')}
+          />
+          <MetricTile
+            label={t('watchlist.metric.failing')}
+            value={formatters.number(stats?.failing ?? 0)}
+            loading={query.isLoading}
+            tone={(stats?.failing ?? 0) > 0 ? 'warning' : 'neutral'}
+            footer={t('watchlist.metric.failingHint')}
+          />
+        </div>
 
-      <Card title={t('watchlist.add.title')} description={t('watchlist.add.description')}>
-        {/* Five fields and a button, only some of which carry help text - the
+        <Card title={t('watchlist.add.title')} description={t('watchlist.add.description')}>
+          {/* Five fields and a button, only some of which carry help text - the
             case a flex row gets wrong, putting those fields' controls 20px
             above their neighbours. u-form-row shares three rows between them. */}
-        <form
-          className={cn('u-form-row', styles.addForm)}
-          onSubmit={(event) => {
-            event.preventDefault()
-            add.mutate()
-          }}
-        >
-          <Field id="watch-platform" label={t('watchlist.field.platform')}>
-            <Select
-              value={platform}
-              onChange={(event) => {
-                setPlatform(event.target.value as Platform)
-              }}
-            >
-              {PLATFORMS.map((name) => (
-                <option key={name} value={name}>
-                  {name}
-                </option>
-              ))}
-            </Select>
-          </Field>
-          <Field id="watch-kind" label={t('watchlist.field.kind')}>
-            <Select
-              value={kind}
-              onChange={(event) => {
-                setKind(event.target.value as Kind)
-              }}
-            >
-              {KINDS.map((value) => (
-                <option key={value} value={value}>
-                  {t(`watchlist.kind.${value}`)}
-                </option>
-              ))}
-            </Select>
-          </Field>
-          <Field
-            id="watch-target"
-            label={t('watchlist.field.target')}
-            description={t(`watchlist.field.targetHint.${kind}`)}
+          <form
+            className={cn('u-form-row', styles.addForm)}
+            onSubmit={(event) => {
+              event.preventDefault()
+              add.mutate()
+            }}
           >
-            <Input
-              value={target}
-              mono
-              onChange={(event) => {
-                setTarget(event.target.value)
-              }}
-              placeholder={PLACEHOLDER[platform][kind]}
-            />
-          </Field>
-          <Field
-            id="watch-label"
-            label={t('watchlist.field.label')}
-            description={t('watchlist.field.labelHint')}
-          >
-            <Input
-              value={label}
-              maxLength={128}
-              onChange={(event) => {
-                setLabel(event.target.value)
-              }}
-            />
-          </Field>
-          <Field id="watch-interval" label={t('watchlist.field.interval')}>
-            <Select
-              value={String(chosenInterval)}
-              onChange={(event) => {
-                setInterval(Number(event.target.value))
-              }}
+            <Field id="watch-platform" label={t('watchlist.field.platform')}>
+              <Select
+                value={platform}
+                onChange={(event) => {
+                  setPlatform(event.target.value as Platform)
+                }}
+              >
+                {PLATFORMS.map((name) => (
+                  <option key={name} value={name}>
+                    {name}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <Field id="watch-kind" label={t('watchlist.field.kind')}>
+              <Select
+                value={kind}
+                onChange={(event) => {
+                  setKind(event.target.value as Kind)
+                }}
+              >
+                {KINDS.map((value) => (
+                  <option key={value} value={value}>
+                    {t(`watchlist.kind.${value}`)}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <Field
+              id="watch-target"
+              label={t('watchlist.field.target')}
+              description={t(`watchlist.field.targetHint.${kind}`)}
             >
-              {choices.map((seconds) => (
-                <option key={seconds} value={seconds}>
-                  {formatters.duration(seconds * 1000)}
-                </option>
-              ))}
-            </Select>
-          </Field>
-          <Button type="submit" variant="primary" loading={add.isPending} disabled={!target.trim()}>
-            {t('watchlist.add.action')}
-          </Button>
-        </form>
-        <p className="u-xs u-muted">{t('watchlist.add.costHint')}</p>
-      </Card>
-
+              <Input
+                value={target}
+                mono
+                onChange={(event) => {
+                  setTarget(event.target.value)
+                }}
+                placeholder={PLACEHOLDER[platform][kind]}
+              />
+            </Field>
+            <Field
+              id="watch-label"
+              label={t('watchlist.field.label')}
+              description={t('watchlist.field.labelHint')}
+            >
+              <Input
+                value={label}
+                maxLength={128}
+                onChange={(event) => {
+                  setLabel(event.target.value)
+                }}
+              />
+            </Field>
+            <Field id="watch-interval" label={t('watchlist.field.interval')}>
+              <Select
+                value={String(chosenInterval)}
+                onChange={(event) => {
+                  setInterval(Number(event.target.value))
+                }}
+              >
+                {choices.map((seconds) => (
+                  <option key={seconds} value={seconds}>
+                    {formatters.duration(seconds * 1000)}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <Button
+              type="submit"
+              variant="primary"
+              loading={add.isPending}
+              disabled={!target.trim()}
+            >
+              {t('watchlist.add.action')}
+            </Button>
+          </form>
+          <p className="u-xs u-muted">{t('watchlist.add.costHint')}</p>
+        </Card>
+      </details>
       <DataTable
         columns={columns}
-        rows={query.data?.items}
+        rows={selected ? channels.filter((row) => row.category === selected) : query.data?.items}
         getRowId={(row) => row.id}
         loading={query.isLoading}
         error={query.error}
@@ -588,9 +661,6 @@ export default function Watchlist() {
  * The page offered neither, so changing an interval meant removing the entry
  * - and its failure history - and adding it again.
  *
- * Not the page depth, although the API stores one: a scheduled run reads one
- * page of the newest posts whatever `pages` says (`watchlist.task_for`), and a
- * control that changes nothing would be a promise the worker does not keep.
  */
 function EditEntry({
   row,
@@ -606,6 +676,8 @@ function EditEntry({
   const { t } = useTranslation(['console', 'common'])
   const toast = useToast()
   const formatters = useFormatters()
+  const [pages, setPages] = useState(row.pages)
+  const [group, setGroup] = useState(row.category ?? '')
   const [label, setLabel] = useState(row.label ?? '')
   const [interval, setInterval] = useState(row.interval_seconds)
   // The entry's own interval stays on the menu even when it is off the
@@ -619,6 +691,8 @@ function EditEntry({
       // auto-filled one would clear it.
       const patch: Record<string, unknown> = {}
       if (label.trim() !== (row.label ?? '')) patch['label'] = label.trim() || null
+      if (pages !== row.pages) patch['pages'] = pages
+      if (group.trim() !== (row.category ?? '')) patch['category'] = group.trim() || null
       if (interval !== row.interval_seconds) patch['interval_seconds'] = interval
       return apiPatch(paths.watchlist.byId(row.id), patch)
     },
@@ -669,6 +743,28 @@ function EditEntry({
             setLabel(event.target.value)
           }}
         />
+        {row.platform === 'douyin' && row.kind === 'author' && (
+          <Input
+            label={t('following.category')}
+            value={group}
+            maxLength={64}
+            list="follow-categories"
+            onChange={(event) => setGroup(event.target.value)}
+          />
+        )}
+        {row.platform === 'douyin' && row.kind === 'author' && (
+          <Select
+            label={t('following.pages')}
+            value={pages}
+            onChange={(event) => setPages(Number(event.target.value))}
+          >
+            {Array.from({ length: 10 }, (_, index) => (
+              <option key={index} value={index + 1}>
+                {index + 1}
+              </option>
+            ))}
+          </Select>
+        )}
         <Select
           label={t('watchlist.field.interval')}
           value={String(interval)}
