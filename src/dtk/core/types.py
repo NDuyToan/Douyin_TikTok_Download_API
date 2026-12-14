@@ -86,6 +86,7 @@ class WatchKind(StrEnum):
 
     AUTHOR = "author"
     CONTENT = "content"
+    MIX = "mix"
 
 
 class Outcome(StrEnum):

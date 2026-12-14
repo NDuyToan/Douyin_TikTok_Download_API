@@ -129,6 +129,7 @@ interface WatchList {
  * numeric id, so a link by the watched id would open an empty library.
  */
 function libraryHref(row: WatchRow): string | null {
+  if (row.kind === 'mix') return '/playlists?mix=' + encodeURIComponent(row.target_id)
   if (row.kind === 'content') return libraryPostHref(row.platform, row.target_id)
   return row.platform === 'tiktok' ? null : feedHref(row.target_id)
 }

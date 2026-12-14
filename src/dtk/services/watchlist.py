@@ -42,19 +42,21 @@ log = get_logger(__name__)
 
 #: What may be watched. An author is watched for new posts and follower counts;
 #: a post for how its own metrics move. Both end in the same two tables.
-KINDS: Final[tuple[str, ...]] = ("author", "content")
+KINDS: Final[tuple[str, ...]] = ("author", "content", "mix")
 
 #: The capability each kind collects with. Author entries deliberately collect
 #: the post list rather than the profile: the list carries the author record on
 #: every item anyway, so one request answers both questions.
 CAPABILITY: Final[dict[str, str]] = {
     "author": "author_posts",
+    "mix": "mix_posts",
     "content": "content_detail",
 }
 
 #: How the target id is spelled in the task's parameters.
 PARAMETER: Final[dict[str, str]] = {
     "author": "author_id",
+    "mix": "mix_id",
     "content": "content_id",
 }
 
@@ -90,6 +92,13 @@ def validate(
         raise InvalidParam(f"unknown platform: {platform}") from exc
     if kind not in KINDS:
         raise InvalidParam(f"kind must be one of {', '.join(KINDS)}")
+    if kind == "mix" and (
+        platform != "douyin"
+        or not target_id.isascii()
+        or not target_id.isdecimal()
+        or len(target_id) > 24
+    ):
+        raise InvalidParam("Expected a Douyin playlist id")
     if not target_id.strip():
         raise InvalidParam("target_id is required")
     if interval_seconds < floor:
@@ -235,7 +244,7 @@ async def due(
     stamp = now or datetime.now(UTC)
     # Serialize scheduled Douyin feeds, including across worker processes.
     # Other watch kinds keep their existing batch size.
-    feed = (WatchlistEntry.platform == "douyin") & (WatchlistEntry.kind == "author")
+    feed = (WatchlistEntry.platform == "douyin") & WatchlistEntry.kind.in_(("author", "mix"))
     locked = await session.scalar(select(func.pg_try_advisory_xact_lock(62291019)))
     busy = not locked or await session.scalar(
         select(Task.id)
@@ -262,7 +271,7 @@ async def due(
     )
     result = []
     for row in rows:
-        if row.platform == "douyin" and row.kind == "author":
+        if row.platform == "douyin" and row.kind in ("author", "mix"):
             if busy:
                 continue
             busy = True
@@ -272,6 +281,12 @@ async def due(
 
 def task_for(entry: WatchlistEntry) -> tuple[str, dict[str, Any]]:
     """The endpoint and parameters one run submits."""
+    if entry.platform == "douyin" and entry.kind == "mix":
+        return "archive.backfill", {
+            "platform": "douyin",
+            "mix_id": entry.target_id,
+            "watch_id": str(entry.id),
+        }
     if entry.platform == "douyin" and entry.kind == "author" and getattr(entry, "pages", 1) > 1:
         return "archive.backfill", {
             "platform": "douyin",

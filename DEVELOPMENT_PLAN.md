@@ -12,3 +12,10 @@ Nhánh codex/douyin-research từ f8333fe. FastAPI xác thực, PostgreSQL lưu 
 - Tái sử dụng Watchlist, hàng đợi và snapshots. Lưu con trỏ kiểm tra định kỳ riêng với Scan full history. Giới hạn một tác giả Douyin mỗi lượt điều phối.
 - Tổ chức kênh theo danh mục, theo dõi trạng thái đã xem từng người dùng. Library dùng lại truy vấn lọc, phân trang, CSV và tải hàng loạt.
 - Kiểm tra nhập trùng, trạng thái đã xem độc lập, dữ liệu lịch sử, tốc độ tăng tương tác và tiếp tục qua nhiều lượt. CI dùng dữ liệu giả trên PG17, giữ lịch cũ và scan tạm dừng khi nâng từ 0018, thử khôi phục và rollback trước khi publish. Chỉ triển khai khi được duyệt.
+
+## Douyin Playlists
+
+- Nhận URL collection, video hoặc kênh. Ưu tiên modal_id khi URL có cả vid. Tra cứu video trong chỉ mục và dữ liệu đã lưu trước khi dùng API Douyin.
+- Dùng watchlist loại mix và feed_checkpoint của schema 0019. Quét tối đa 5 trang mỗi tác vụ, lưu tiến độ và chỉ thay danh sách sau trang cuối. Giới hạn 10.000 video và 1.000 trang.
+- Giữ số tập từ Douyin hoặc tiêu đề. Nếu số tập thiếu hoặc trùng, cảnh báo và dùng vị trí nguồn. Tách thứ tự hiển thị khỏi thứ tự lưu, CSV và ZIP.
+- Mặc định chỉ quét thủ công. Bật riêng lịch quét và tự lưu tập mới. Tái sử dụng hàng đợi, giới hạn dung lượng và chống tải trùng của Downloads.

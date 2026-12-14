@@ -49,3 +49,9 @@ Bản Library 0018 đã được triển khai. Following đang ở nhánh codex/
 ## Thử phục hồi độc lập PG17
 
 CI tạo dữ liệu giả lập cho ba hypertable và materialize hai continuous aggregate, sao lưu bằng pg_dump -Fc ở 0017 rồi chạy migration 0018. Script scripts/test-restore.py phục hồi bản 0017 vào container và volume tách biệt. CI kiểm tra dữ liệu đã materialize, đối chiếu nguồn vẫn ở 0018 rồi diễn tập rollback. Kết quả theo từng commit nằm trong job Image build. Bản backup thực tế chỉ được kiểm thử trên VPS khi chủ máy cho phép theo mục 5 của DEPLOY_VPS.md.
+
+## Playlists
+
+Đã thêm trang Playlists, nhận link kênh, video và collection. Có chọn tập, chọn khoảng, chọn trang, chọn tất cả, lưu trên máy chủ, tải ZIP đánh số, CSV, quét lại và lịch kiểm tra. Đã thêm kiểm thử parser, URL, ZIP và tích hợp lưu chỉ mục nhiều trang.
+
+Cần đối chiếu với Douyin thật sau khi cập nhật VPS. Kiểm tra thứ tự đầu và cuối, tổng số tập, tải thử một khoảng nhỏ và giải nén. Chưa hỗ trợ link rút gọn. Trạng thái New biểu thị lần quét gần nhất. Các lượt tải tự động thất bại cần chọn lưu lại thủ công.

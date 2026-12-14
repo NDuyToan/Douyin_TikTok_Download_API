@@ -166,6 +166,7 @@ class Author(_Base):
 
 
 class Content(_Base):
+    mix_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
     platform: Platform
     content_id: str
     kind: ContentKind

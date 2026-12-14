@@ -636,6 +636,9 @@
         "summary": "Change a role or reset a password",
         "description": "The password reset an administrator performs for someone else."
       },
+      "playlist_read": {"summary": "Read saved playlists", "description": "Read saved playlists"},
+      "playlist_control": {"summary": "Collect a Douyin playlist", "description": "Collect a Douyin playlist"},
+      "playlist_zip": {"summary": "Export numbered videos as ZIP", "description": "Export numbered videos as ZIP"},
       "following_read": {
         "summary": "Mark followed videos read",
         "description": "Mark one or all matching videos as read for this account."
@@ -795,6 +798,8 @@
       "wait": "Hold the connection until the task finishes, up to this many seconds - this is how to make the call synchronous. Finished in time gives 200 with the result; not finished gives 202 with the task id and `state: running`, which is not an error and loses nothing. Above the instance ceiling shown as `maximum` it is a 400, rejected rather than shortened. Omitted or 0 returns 202 at once. See the description at the top of this document.",
       "serves": "Only identities rotation may hand out for this endpoint, such as `douyin.author_posts`: those in ordinary rotation and those limited to a list that names it. Reserved identities never match, and guests do not where the endpoint needs a login from its first page.",
       "ready": "Only identities the scheduler would hand out now: active, or degraded as a fallback. With `serves`, the identities the coverage card counts as able to serve that endpoint.",
+      "version": "Playlist revision.",
+      "episodes": "Comma-separated episode numbers.",
       "author_id": "Douyin sec_user_id.",
       "page": "Page number starting at 1. Omit cursor to use this mode and receive the filtered total.",
       "feed": "Followed Douyin videos, all or unread.",
@@ -1037,6 +1042,7 @@
       "IdentityUpdate": {
         "note": "The note, or null to clear it. One line, at most 200 characters once trimmed; blank clears it too. Required, so that an empty body cannot read as clearing it."
       },
+      "PlaylistCommand": {"mix_id": "Playlist ID", "name": "Playlist name", "expected": "Expected count", "action": "Action", "interval": "Interval in seconds", "auto": "Save new episodes"},
       "ScanCommand": {
         "author_id": "Douyin sec_user_id.",
         "action": "Start, update, pause or resume collection."

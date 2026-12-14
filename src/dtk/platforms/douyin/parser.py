@@ -413,7 +413,9 @@ def content_from_node(detail: Node, *, fetched_at: datetime) -> Content:
         if duration_ms is None:
             duration_ms = optional_positive_int(detail.get("duration"))
 
+    mix = detail.opt_child("mix_info")
     return Content(
+        mix_id=optional_id(mix.get("mix_id")) if mix else None,
         platform=_PLATFORM,
         content_id=content_id,
         kind=kind,

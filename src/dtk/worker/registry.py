@@ -526,6 +526,11 @@ class EndpointDefinition:
         match self.capability:
             case Capability.CONTENT_DETAIL:
                 return adapter.parse_content(payload, fetched_at=when)
+            case Capability.MIX_POSTS if self.platform == Platform.DOUYIN:
+                # Douyin's mix list uses an offset cursor, unlike the author's timestamp.
+                if payload.get("cursor") is not None:
+                    payload = {**payload, "max_cursor": payload["cursor"]}
+                return adapter.parse_author_posts(payload, fetched_at=when)
             case Capability.AUTHOR_PROFILE:
                 return adapter.parse_author(payload)
             case (

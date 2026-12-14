@@ -50,7 +50,7 @@ export async function withBackoff<T>(send: () => Promise<T>, flag?: StopFlag): P
   }
 }
 
-function csvCell(value: string | number | null): string {
+export function csvCell(value: string | number | null): string {
   const text = String(value ?? '')
   const guarded = /^\s*[=+@-]/.test(text) ? "'" + text : text
   return '"' + guarded.replaceAll('"', '""') + '"'

@@ -224,6 +224,10 @@ async def backfill(
         raise Internal("this worker was started without a fetch pipeline")
 
     platform = _platform(params)
+    if platform is Platform.DOUYIN and params.get("mix_id") and params.get("watch_id"):
+        from dtk.worker.ops.playlist import scan
+
+        return await scan(deps, session, params)
     author_id = str(params.get("author_id") or "").strip()
     if not author_id:
         raise InvalidParam("author_id is required")

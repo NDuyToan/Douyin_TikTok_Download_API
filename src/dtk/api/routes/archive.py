@@ -55,7 +55,15 @@ from dtk.core.types import (
     UserRole,
 )
 from dtk.db.models import ArchivedContent
-from dtk.services import archive, channel_scans, collections, downloads, following, transcriptions
+from dtk.services import (
+    archive,
+    channel_scans,
+    collections,
+    downloads,
+    following,
+    playlists,
+    transcriptions,
+)
 
 log = get_logger(__name__)
 
@@ -406,6 +414,92 @@ async def _described(
             }
         described.append(_row(row, stored=stored, in_collections=member_of.get(key, [])))
     return described
+
+
+class PlaylistCommand(BaseModel):
+    mix_id: str = Field(pattern=r"^[0-9]{1,24}$", description="Douyin playlist id.")
+    name: str | None = Field(None, max_length=128, description="Initial playlist label.")
+    expected: int | None = Field(None, ge=0, description="Reported episode count.")
+    action: Literal["open", "refresh", "schedule"] = Field(description="Playlist action.")
+    interval: Literal[0, 7200, 21600, 86400] = Field(
+        0, description="Check interval in seconds, zero disables."
+    )
+    auto: bool = Field(False, description="Save newly added episodes on future scans.")
+
+
+def playlist_reader(principal: Principal) -> None:
+    if principal.scoped or principal.role == UserRole.DEMO:
+        raise ForbiddenScope("A console session is required")
+    principal.require(Scope.ARCHIVE_READ, Scope.ADMIN)
+    principal.require(Scope.MEDIA_READ, Scope.ADMIN)
+
+
+@router.get("/playlists", summary="Read saved playlists", openapi_extra={I18N_KEY: "playlist_read"})
+async def playlist_read(
+    request: Request,
+    aweme_id: str | None = Query(
+        None, pattern=r"^[0-9]{1,24}$", description="Look up an indexed episode."
+    ),
+    mix_id: str | None = Query(None, pattern=r"^[0-9]{1,24}$", description="Douyin playlist id."),
+    principal: Principal = Depends(enforce_rate_limit),
+) -> Any:
+    """Read locally indexed playlists or one playlist in episode order."""
+    playlist_reader(principal)
+    if aweme_id:
+        return ok(request, {"mix_id": await playlists.local_mix(request.state.db, aweme_id)})
+    return ok(request, await playlists.read(request.state.db, mix_id))
+
+
+@router.post(
+    "/playlists", summary="Collect a playlist", openapi_extra={I18N_KEY: "playlist_control"}
+)
+async def playlist_control(
+    request: Request, body: PlaylistCommand, principal: Principal = Depends(enforce_rate_limit)
+) -> Any:
+    """Open, refresh or schedule a Douyin playlist."""
+    if principal.scoped or principal.role not in (UserRole.ADMIN, UserRole.OPERATOR):
+        raise ForbiddenScope("Playlist scans require an operator console session")
+    config = request.app.state.config
+    if not config.get("archive.enabled") and (body.action != "schedule" or body.interval):
+        raise NotConfigured("Enable archive.enabled before collecting")
+    if body.auto and (
+        not body.interval
+        or not config.get("media.enabled")
+        or not request.app.state.settings.downloader_url
+    ):
+        raise NotConfigured("Automatic saving requires a schedule and downloader")
+    return ok(request, await playlists.command(request.state.db, body, config, principal.user_id))
+
+
+@router.get(
+    "/playlists/zip",
+    summary="Export playlist videos",
+    response_class=StreamingResponse,
+    openapi_extra={I18N_KEY: "playlist_zip"},
+)
+async def playlist_zip(
+    request: Request,
+    mix_id: str = Query(pattern=r"^[0-9]{1,24}$", description="Douyin playlist id."),
+    version: str = Query(pattern=r"^[a-f0-9]{24}$", description="Playlist revision."),
+    episodes: str = Query(
+        pattern=r"^[0-9]{1,7}(,[0-9]{1,7})*$",
+        max_length=3999,
+        description="Episode numbers separated by commas.",
+    ),
+    principal: Principal = Depends(enforce_rate_limit),
+) -> StreamingResponse:
+    """Stream selected stored videos with numbered filenames."""
+    playlist_reader(principal)
+    files = await playlists.zip_files(request.state.db, mix_id, version, episodes)
+    await request.state.db.commit()
+    return StreamingResponse(
+        playlists.stream_zip(files),
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": f'attachment; filename="douyin-{mix_id}.zip"',
+            "Cache-Control": "private, no-store",
+        },
+    )
 
 
 class ScanCommand(BaseModel):

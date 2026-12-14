@@ -58,6 +58,7 @@ def test_content_model_has_no_unasserted_fields() -> None:
     assert set(Content.model_fields) == {
         "platform",
         "content_id",
+        "mix_id",
         "kind",
         "web_url",
         "title",
@@ -82,6 +83,7 @@ def test_video_normal_every_field() -> None:
     content = parser.parse_content(payload, fetched_at=FETCHED_AT)
 
     assert content.platform is Platform.DOUYIN
+    assert content.mix_id is None
     assert content.content_id == NORMAL_ID
     assert content.kind is ContentKind.VIDEO
     assert content.web_url == f"https://www.douyin.com/video/{NORMAL_ID}"

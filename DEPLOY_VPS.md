@@ -109,3 +109,12 @@ docker compose -p dtk -f docker/compose.yml -f docker/compose.storage.yml \
   up --no-build --no-deps --pull never -d --wait --wait-timeout 240 api worker
 python3 "$TOOL" check
 ```
+
+## Kiểm tra Playlists trên DB 0019
+
+Bản Playlists dùng quy trình update cùng schema ở trên. Không đổi cấu hình, không chạy migration mới. Chờ CI và GHCR thành công trước khi dùng SHA. Chỉ thao tác sau khi được xác nhận.
+
+1. Mở /playlists bằng tài khoản quản trị. Dán URL đầy đủ của collection hoặc kênh, bấm Open rồi chọn playlist nếu cần. Scan again lấy lại danh sách từ Douyin. Check local files đọc lại trạng thái trong DB.
+2. Kiểm tra tổng số tập và thứ tự nguồn. Chọn 1 đến 2, bấm Select range và Save media. Giữ trang mở đến khi gửi hết yêu cầu. Xem tiến độ trong Downloads. Khi cả hai đã lưu, bấm Download numbered ZIP. File ZIP truyền trực tiếp từ thư mục media, không ghi thêm bản sao lên VPS. Mỗi lần tối đa 500 tập, nên chia nhỏ khi mạng yếu.
+3. Lịch mặc định tắt. Nếu muốn, chọn 2, 6 hoặc 24 giờ rồi Apply. Tự lưu chỉ áp dụng cho video mới xuất hiện sau lần quét ban đầu, kể cả khi quét lại thủ công. Pause all của Following cũng dừng lịch này.
+4. Trước khi rollback về bản chưa hỗ trợ mix, tắt lịch playlist và đợi hàng đợi trống. Không xóa video hoặc dữ liệu watchlist.
