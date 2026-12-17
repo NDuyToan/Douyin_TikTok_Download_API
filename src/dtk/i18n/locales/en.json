@@ -408,6 +408,9 @@
         "summary": "Cancel a download",
         "description": "Stops a transfer that has not finished. Nothing is deleted: files already complete stay where they are, and the record stays either way. Removing files is DELETE /api/v1/downloads/{{download_id}}/files, or the cleanup sweep once the ceiling is reached."
       },
+      "export_ids": {"summary": "Match all filtered downloads", "description": "Match all filtered downloads"},
+      "export_preview": {"summary": "Preview stored videos and sizes", "description": "Preview stored videos and sizes"},
+      "export_media": {"summary": "Save stored files to the computer", "description": "Save stored files to the computer"},
       "downloads_create": {
         "summary": "Store a post's media",
         "description": "Fetches one already-archived post's media onto this instance's own disk. Takes a content key rather than a URL: nothing a caller sends decides which host is dialled. Answers 202 with a download id; the files land on the operator's volume and are never served back through this API."
@@ -764,6 +767,11 @@
       "limit": "Maximum rows to return.",
       "mine_only": "Only list keys you created, rather than everyone's.",
       "minutes": "How far back to look. Rows older than the log's retention are gone.",
+      "ids": "Download UUIDs",
+      "naming": "Filename prefix",
+      "covers": "Include thumbnails",
+      "part": "ZIP part number",
+      "mode": "Transfer format",
       "mix_id": "The mix or playlist to read: the mix_id /user/mixes returns. A post carries it too, as mix_info on Douyin and playlistId on TikTok.",
       "music_id": "The sound's id, as an alternative to url: the music_id in a post's music block, or the number a music link ends in. Provide exactly one of the two.",
       "name": "The file's name, exactly as the download record lists it.",
@@ -1042,6 +1050,7 @@
       "IdentityUpdate": {
         "note": "The note, or null to clear it. One line, at most 200 characters once trimmed; blank clears it too. Required, so that an empty body cannot read as clearing it."
       },
+      "ExportSelection": {"ids": "Download UUIDs", "naming": "Filename prefix", "items": "Library posts"},
       "PlaylistCommand": {"mix_id": "Playlist ID", "name": "Playlist name", "expected": "Expected count", "action": "Action", "interval": "Interval in seconds", "auto": "Save new episodes"},
       "ScanCommand": {
         "author_id": "Douyin sec_user_id.",

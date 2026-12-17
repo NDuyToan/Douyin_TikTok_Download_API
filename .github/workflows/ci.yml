@@ -117,6 +117,7 @@ jobs:
           cache-dependency-path: web/package-lock.json
       - run: npm ci
       - run: node --experimental-strip-types scripts/test-playlist.mjs
+      - run: node --experimental-strip-types scripts/test-media-export.mjs
       - run: npm run typecheck
       - run: npm run lint
       - run: npm run build

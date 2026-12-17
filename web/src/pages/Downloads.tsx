@@ -41,6 +41,7 @@ import {
   type Platform,
 } from '@/lib/types'
 
+import { Exported, MediaExport } from './MediaExport'
 import styles from './Downloads.module.css'
 import {
   NO_TALLY,
@@ -444,6 +445,7 @@ export default function Downloads() {
   // and a filtered view survives a reload or a pasted link.
   const [params, setParams] = useSearchParams()
   const setFilter = (patch: Record<string, string | null>): void => {
+    if (!('id' in patch)) setSelected(new Set())
     setParams((prev) => patchParams(prev, patch), { replace: true })
   }
   const stateParam = params.get('state') ?? ''
@@ -1006,7 +1008,7 @@ export default function Downloads() {
                 </span>
                 <span className={styles.sub}>
                   {row.post?.author ? `${row.post.author} · ` : ''}
-                  {row.platform}
+                  {row.platform} <Exported post={row.platform + ':' + row.content_id} />
                 </span>
               </div>
             </div>
@@ -1442,6 +1444,22 @@ export default function Downloads() {
                 </option>
               ))}
             </Select>
+            {chosen.length > 0 && (
+              <MediaExport
+                source={{ ids: chosen.map((row) => row.id) }}
+                disabled={working || list.isPlaceholderData}
+              />
+            )}
+            <MediaExport
+              source={{
+                filters: {
+                  state: stateFilter || undefined,
+                  platform: platformFilter || undefined,
+                  q: search || undefined,
+                },
+              }}
+              disabled={working || list.isPlaceholderData || !list.data?.total}
+            />
             {unpinned.length > 0 ? (
               <Button
                 size="sm"

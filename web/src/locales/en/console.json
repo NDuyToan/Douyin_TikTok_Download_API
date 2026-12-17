@@ -2083,6 +2083,32 @@
       "guide": "How to turn it on"
     }
   },
+  "computer": {
+    "title": "Download to computer",
+    "all": "Download all matches",
+    "hint": "Only MP4s already stored on this server are included. Duplicate, missing and unfinished videos are skipped.",
+    "summary": "{count, plural, one {# video} other {# videos}} · {size} · {skipped} skipped",
+    "format": "Format",
+    "naming": "File names",
+    "author": "Author + ID",
+    "titleName": "Title + ID",
+    "id": "Platform + ID",
+    "covers": "Include thumbnails ({count})",
+    "empty": "No stored MP4s in this selection. Use Save media in Library first.",
+    "split": "{count, plural, one {# ZIP file} other {# independent ZIP files}} · Up to 100 videos or about 1 GiB per file.",
+    "link": "Download ZIP",
+    "folder": "Save all to folder",
+    "stop": "Stop",
+    "cancelled": "Stopped. Completed files remain in the folder.",
+    "complete": "Saved to folder",
+    "invalid": "Transfer incomplete. Check local storage and refresh the selection.",
+    "history": "Folder saves are marked automatically. For links, confirm after the browser finishes. Marks stay in this browser for this account.",
+    "exported": "Exported",
+    "mark": "Confirm linked downloads",
+    "marked": "Downloads marked",
+    "unmark": "Clear marks for selection",
+    "unmarked": "Marks cleared"
+  },
   "downloads": {
     "title": "Downloads",
     "description": "Media this instance has stored on its own disk. Files land on the server's media volume; this page indexes them, and a stored file can be saved from here.",

@@ -19,3 +19,7 @@ Nhánh codex/douyin-research từ f8333fe. FastAPI xác thực, PostgreSQL lưu 
 - Dùng watchlist loại mix và feed_checkpoint của schema 0019. Quét tối đa 5 trang mỗi tác vụ, lưu tiến độ và chỉ thay danh sách sau trang cuối. Giới hạn 10.000 video và 1.000 trang.
 - Giữ số tập từ Douyin hoặc tiêu đề. Nếu số tập thiếu hoặc trùng, cảnh báo và dùng vị trí nguồn. Tách thứ tự hiển thị khỏi thứ tự lưu, CSV và ZIP.
 - Mặc định chỉ quét thủ công. Bật riêng lịch quét và tự lưu tập mới. Tái sử dụng hàng đợi, giới hạn dung lượng và chống tải trùng của Downloads.
+
+## Xuất video đã lưu về máy tính
+
+Downloads lấy danh sách ID theo bộ lọc, Library dùng các cặp nền tảng và ID bài đăng. API kiểm tra tệp thật theo từng nhóm 500 lựa chọn. Chỉ đọc media đã lưu, loại bản trùng theo nền tảng và bài đăng. Dùng lại bộ tạo ZIP của Playlists. Mỗi ZIP độc lập chứa tối đa 100 video, đặt ngưỡng chia theo dung lượng media 1 GiB, luôn giữ ảnh bìa đi cùng video. Trình duyệt hỗ trợ chọn thư mục ghi tuần tự và có thể dừng. Các trình duyệt khác dùng liên kết tải từng phần.

@@ -3,11 +3,9 @@
 import hashlib
 import re
 import uuid
-from collections.abc import Iterator, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import IO, Any, cast
-from zipfile import ZipFile
+from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -16,6 +14,7 @@ from sqlalchemy.orm import defer
 from dtk.core.errors import InvalidParam, NotFound, UpstreamChanged
 from dtk.db.models import ArchivedContent, Task, WatchlistEntry
 from dtk.services import downloads, tasks, watchlist
+from dtk.services.media_export import stream_zip as stream_zip
 
 ENDPOINT = "archive.backfill"
 MAX_ITEMS = 10000
@@ -188,37 +187,6 @@ async def read(session: AsyncSession, mid: str | None) -> dict[str, Any]:
             for key in ("numbered", "expected", "author", "auto", "synced", "missed")
         },
     }
-
-
-class Sink:
-    """Non-seekable ZIP output. Drain after each block so no temporary archive is needed."""
-
-    def __init__(self) -> None:
-        self.buffer = bytearray()
-
-    def write(self, chunk: bytes) -> int:
-        self.buffer.extend(chunk)
-        return len(chunk)
-
-    def flush(self) -> None:
-        pass
-
-    def drain(self) -> bytes:
-        data = bytes(self.buffer)
-        self.buffer.clear()
-        return data
-
-
-def stream_zip(files: Sequence[tuple[str, Path]]) -> Iterator[bytes]:
-    sink = Sink()
-    with ZipFile(cast(IO[bytes], sink), "w") as output:
-        for name, path in files:
-            with path.open("rb") as source, output.open(name, "w", force_zip64=True) as dest:
-                while block := source.read(256 * 1024):
-                    dest.write(block)
-                    yield sink.drain()
-            yield sink.drain()
-    yield sink.drain()
 
 
 async def zip_files(

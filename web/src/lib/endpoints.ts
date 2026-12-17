@@ -101,6 +101,7 @@ export const paths = {
     byId: (id: string) => `${API_V1}/admin/watchlist/${encodeURIComponent(id)}`,
   },
   downloads: {
+    export: `${API_V1}/downloads/export`,
     list: `${API_V1}/downloads`,
     create: `${API_V1}/downloads`,
     /** Keeps the newest copy of each post and removes the rest. */

@@ -118,3 +118,9 @@ Bản Playlists dùng quy trình update cùng schema ở trên. Không đổi c�
 2. Kiểm tra tổng số tập và thứ tự nguồn. Chọn 1 đến 2, bấm Select range và Save media. Giữ trang mở đến khi gửi hết yêu cầu. Xem tiến độ trong Downloads. Khi cả hai đã lưu, bấm Download numbered ZIP. File ZIP truyền trực tiếp từ thư mục media, không ghi thêm bản sao lên VPS. Mỗi lần tối đa 500 tập, nên chia nhỏ khi mạng yếu.
 3. Lịch mặc định tắt. Nếu muốn, chọn 2, 6 hoặc 24 giờ rồi Apply. Tự lưu chỉ áp dụng cho video mới xuất hiện sau lần quét ban đầu, kể cả khi quét lại thủ công. Pause all của Following cũng dừng lịch này.
 4. Trước khi rollback về bản chưa hỗ trợ mix, tắt lịch playlist và đợi hàng đợi trống. Không xóa video hoặc dữ liệu watchlist.
+
+## Kiểm tra xuất hàng loạt từ Downloads và Library
+
+Bản này dùng update trên schema 0019, giữ nguyên bind mount media. Sau khi được xác nhận triển khai, thử chọn hai dòng Stored trong Downloads và bấm Download to computer. Kiểm tra dung lượng, tải ZIP và mở thử hai file. Download all matches áp dụng bộ lọc trên mọi trang, độc lập với lựa chọn dùng để ghim và xóa. Trong Library thử Select all matches với một bài chưa lưu, kiểm tra số lượng bỏ qua. Dùng Save media nếu cần lưu bài đó trên VPS trước.
+
+Trên Edge hoặc Chrome qua HTTPS, Save all to folder tạo thư mục con DTK riêng và ghi lần lượt. Giữ trang mở trong lúc tải. Stop giữ lại các file hoàn thành. Với liên kết tải trực tiếp, chỉ bấm Confirm linked downloads khi trình duyệt đã hoàn tất. Dấu Exported thuộc tài khoản trên trình duyệt hiện tại. Xóa dấu không xóa video. Thử lại bằng nhóm nhỏ nếu mạng gián đoạn. Không cần bật dịch vụ mới hay tạo ZIP trên VPS.

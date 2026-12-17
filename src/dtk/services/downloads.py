@@ -486,6 +486,14 @@ def _search_clause(term: str) -> Any:
     )
 
 
+async def matching_ids(session: AsyncSession, spec: DownloadFilter) -> list[uuid.UUID]:
+    """Snapshot just the keys in listing order, without paging through live transfers."""
+    statement = _apply(select(MediaDownload.id), spec).order_by(
+        MediaDownload.created_at.desc(), MediaDownload.id.desc()
+    )
+    return list(await session.scalars(statement))
+
+
 async def search(
     session: AsyncSession,
     spec: DownloadFilter,

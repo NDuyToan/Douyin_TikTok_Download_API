@@ -55,3 +55,7 @@ CI tạo dữ liệu giả lập cho ba hypertable và materialize hai continuou
 Đã thêm trang Playlists, nhận link kênh, video và collection. Có chọn tập, chọn khoảng, chọn trang, chọn tất cả, lưu trên máy chủ, tải ZIP đánh số, CSV, quét lại và lịch kiểm tra. Đã thêm kiểm thử parser, URL, ZIP và tích hợp lưu chỉ mục nhiều trang.
 
 Cần đối chiếu với Douyin thật sau khi cập nhật VPS. Kiểm tra thứ tự đầu và cuối, tổng số tập, tải thử một khoảng nhỏ và giải nén. Chưa hỗ trợ link rút gọn. Trạng thái New biểu thị lần quét gần nhất. Các lượt tải tự động thất bại cần chọn lưu lại thủ công.
+
+## Downloads và Library
+
+Thêm Download to computer và Download all matches trong Downloads. Library dùng Download to computer với lựa chọn qua nhiều trang. Có xem trước dung lượng, chọn tên file, kèm ảnh bìa, tải ZIP hoặc MP4 và ghi nhận đã xuất. Dấu đã xuất lưu tối đa 10.000 bài gần nhất theo tài khoản trong trình duyệt. Tải qua liên kết cần xác nhận thủ công vì trình duyệt không báo cho trang biết khi ghi file xong. Chưa triển khai bản này lên VPS.

@@ -48,6 +48,7 @@ import {
 import { LibraryPagination } from './LibraryPagination'
 import { useReadVideos } from './Following'
 import { ChannelScan } from './ChannelScan'
+import { Exported, MediaExport } from './MediaExport'
 import styles from './Library.module.css'
 import { NO_TALLY, eachInTurn, type StopFlag, type Tally } from './downloadRuns'
 
@@ -825,6 +826,7 @@ export default function Library() {
                 {t('following.mark')}
               </Button>
             )}
+            <Exported post={keyOf(row)} />
             <span className="u-truncate" title={row.title}>
               {row.title || row.description || (
                 <span className="u-muted">{t('library.untitled')}</span>
@@ -1716,6 +1718,7 @@ function BulkBar({
       >
         {t('library.bulk.store')}
       </Button>
+      <MediaExport source={{ items: [...selected].map(refOf) }} disabled={busy} />
       {onTranscribe ? (
         <Button
           size="sm"
@@ -1980,6 +1983,7 @@ function CoverCard({
           </span>
         </span>
 
+        <Exported post={keyOf(row)} />
         <span className={styles.cardTitle}>{row.title || t('library.untitled')}</span>
         <span className={styles.sub}>
           {t('library.column.published')} · <PublishedDate value={row.created_at} />

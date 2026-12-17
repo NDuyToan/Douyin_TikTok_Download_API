@@ -6,7 +6,7 @@ with. So the whole surface is shaped around the two things that could go wrong.
 
 **It is a sink, not a relay.** A download names a post this instance has
 already archived; a caller never supplies a URL, the mirrors come from the
-archive, and no endpoint here streams a stored byte back. README lists "proxy
+archive, and exports only read files already stored. README lists "proxy
 video traffic through the server" as a non-goal and that stays true - the
 difference is who the bytes are for. Doc 18 argues the distinction in full.
 
@@ -27,27 +27,35 @@ from __future__ import annotations
 import uuid
 from collections.abc import Mapping, Sequence
 from pathlib import Path as FsPath
-from typing import Any, Final
+from typing import Any, Final, Literal
 
 from fastapi import APIRouter, Depends, Path, Query, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response, StreamingResponse
+from pydantic import Field
 
 from dtk.api.deps import Principal, enforce_rate_limit
 from dtk.api.routes import transcriptions as transcription_routes
 from dtk.api.routes.openapi import ACCEPTED_RESPONSES, I18N_KEY
-from dtk.api.routes.schemas import DedupeRequest, DownloadRequest, PinRequest, RetryRequest
+from dtk.api.routes.schemas import (
+    Body,
+    ContentRef,
+    DedupeRequest,
+    DownloadRequest,
+    PinRequest,
+    RetryRequest,
+)
 from dtk.api.routes.support import (
     DEFAULT_ADMIN_PAGE_SIZE,
     MAX_ADMIN_PAGE_SIZE,
     ok,
 )
 from dtk.core.config import BootstrapSettings
-from dtk.core.errors import DownloaderDown, InvalidParam, NotConfigured, NotFound
+from dtk.core.errors import DownloaderDown, ForbiddenScope, InvalidParam, NotConfigured, NotFound
 from dtk.core.logging import get_logger
 from dtk.core.types import DownloadState, Platform, Scope, UserRole
 from dtk.media import plan
 from dtk.ops import capacity
-from dtk.services import download_requests, downloads, transcriptions
+from dtk.services import download_requests, downloads, media_export, transcriptions
 
 log = get_logger(__name__)
 
@@ -539,6 +547,105 @@ async def storage(
             "max_file_bytes": int(config.get("media.max_file_bytes")),
             "downloader": health,
         },
+    )
+
+
+class ExportSelection(Body):
+    ids: list[uuid.UUID] = Field(
+        default_factory=list, max_length=500, description="Selected download IDs."
+    )
+    items: list[ContentRef] = Field(
+        default_factory=list, max_length=500, description="Selected Library posts."
+    )
+    naming: Literal["id", "author", "title"] = Field("author", description="Filename prefix.")
+
+
+def export_reader(principal: Principal) -> None:
+    if principal.scoped or principal.role == UserRole.DEMO:
+        raise ForbiddenScope("Bulk exports require a console session")
+    principal.require(Scope.MEDIA_READ)
+    principal.require(Scope.ARCHIVE_READ)
+
+
+@router.get(
+    "/export/ids", summary="Match downloads for export", openapi_extra={I18N_KEY: "export_ids"}
+)
+async def export_ids(
+    request: Request,
+    platform: Platform | None = PLATFORM_QUERY,
+    state: DownloadState | None = STATE_QUERY,
+    q: str | None = SEARCH_QUERY,
+    principal: Principal = Depends(enforce_rate_limit),
+) -> Any:
+    """Read download IDs across all pages using the listing filters."""
+    export_reader(principal)
+    spec = downloads.DownloadFilter(platform=platform, state=state, query=q)
+    return ok(
+        request, {"ids": [str(i) for i in await downloads.matching_ids(request.state.db, spec)]}
+    )
+
+
+@router.post("/export", summary="Preview stored videos", openapi_extra={I18N_KEY: "export_preview"})
+async def export_preview(
+    request: Request, body: ExportSelection, principal: Principal = Depends(enforce_rate_limit)
+) -> Any:
+    """Check local videos and optional covers and return actual file sizes."""
+    export_reader(principal)
+    if bool(body.ids) == bool(body.items):
+        raise InvalidParam("Supply download IDs or Library keys")
+    videos = await media_export.plan(
+        request.state.db,
+        body.ids,
+        [(i.platform.value, i.content_id) for i in body.items],
+        body.naming,
+    )
+    return ok(request, {"items": [v.describe() for v in videos]})
+
+
+@router.get(
+    "/export",
+    summary="Save stored media",
+    response_class=Response,
+    openapi_extra={I18N_KEY: "export_media"},
+)
+async def export_media(
+    request: Request,
+    ids: str = Query(max_length=3699, description="Ordered download UUIDs separated by commas."),
+    naming: Literal["id", "author", "title"] = Query("author", description="Filename prefix."),
+    mode: Literal["zip", "mp4", "cover"] = Query("zip", description="Transfer format."),
+    covers: bool = Query(False, description="Include available thumbnails in ZIP."),
+    part: int = Query(1, ge=1, description="ZIP part number."),
+    principal: Principal = Depends(enforce_rate_limit),
+) -> Response:
+    """Recheck every selection before streaming from disk. No upstream requests."""
+    export_reader(principal)
+    try:
+        selected = [uuid.UUID(value) for value in ids.split(",")]
+    except ValueError:
+        raise InvalidParam("Invalid download ID") from None
+    if len(selected) > (100 if mode == "zip" else 1):
+        raise InvalidParam("Too many files")
+    videos = await media_export.plan(request.state.db, selected, [], naming)
+    if len(videos) != len(selected):
+        raise NotFound("Media changed or unavailable. Preview the selection again.")
+    await request.state.db.commit()
+    headers = {"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"}
+    if mode != "zip":
+        files = videos[0].files(mode == "cover")
+        if mode == "cover" and len(files) != 2:
+            raise NotFound("No stored thumbnail")
+        filename, path = files[-1]
+        return FileResponse(
+            path, filename=filename, headers=headers, media_type="application/octet-stream"
+        )
+    files = [file for video in videos for file in video.files(covers)]
+    if len({name.casefold() for name, _ in files}) != len(files):
+        raise InvalidParam("Duplicate filenames")
+    headers["Content-Disposition"] = (
+        f'attachment; filename="dtk-{selected[0].hex[:10]}-{part:03d}.zip"'
+    )
+    return StreamingResponse(
+        media_export.stream_zip(files), media_type="application/zip", headers=headers
     )
 
 
